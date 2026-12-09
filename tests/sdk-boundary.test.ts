@@ -6,8 +6,7 @@ describe("public SDK boundary", () => {
     const scan = experimental_scanPublicSdkOnly(".", {
       allow: [
         /^@\//,
-        /^@hugeicons\//,
-        /^@radix-ui\//,
+        /^@radix-ui\/react-(?:dialog|dropdown-menu|tooltip)$/,
         /^@testing-library\//,
         /^class-variance-authority$/,
         /^clsx$/,

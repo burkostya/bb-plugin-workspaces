@@ -1,6 +1,5 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { Slot } from "@radix-ui/react-slot";
 
 import {
   blurActiveKeyboardInputBeforeOverlayOpen,
@@ -58,7 +57,6 @@ export function useResponsiveRoot(
 }
 
 interface MobileTriggerProps {
-  asChild?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   haspopup: "menu" | "dialog";
@@ -76,7 +74,6 @@ export const MobileTrigger = React.forwardRef<
 >(
   (
     {
-      asChild,
       open,
       onOpenChange,
       haspopup,
@@ -103,21 +100,6 @@ export const MobileTrigger = React.forwardRef<
       "aria-haspopup": haspopup,
       "data-state": open ? "open" : "closed",
     } as const;
-
-    if (asChild) {
-      return (
-        <Slot
-          ref={ref}
-          onClick={handleClick}
-          onMouseDown={preventOverlayTriggerSelection}
-          className={triggerClassName}
-          {...ariaProps}
-          {...domProps}
-        >
-          {children}
-        </Slot>
-      );
-    }
 
     return (
       <button

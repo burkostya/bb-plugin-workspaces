@@ -1,6 +1,9 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { baseRefSchema, MAX_BASE_REFS, MAX_SESSION_REPOSITORIES } from "./contracts";
+import { workspaceLocationSchema } from "./workspace-storage";
+
+const sessionLocation = { location: workspaceLocationSchema.optional() };
 
 export const preparedRepositorySchema = z.object({
   projectId: z.string(),
@@ -33,6 +36,7 @@ export const hostContract = defineRpcContract({
   prepare_session: {
     input: z.object({
       sessionId: z.string(),
+      ...sessionLocation,
       workspaceName: z.string(),
       instructions: z.string(),
       repositories: z.array(z.object({
@@ -52,12 +56,13 @@ export const hostContract = defineRpcContract({
     output: z.object({ path: z.string() }).strict(),
   },
   read_session: {
-    input: z.object({ sessionId: z.string().regex(/^session_[a-zA-Z0-9-]+$/) }).strict(),
+    input: z.object({ sessionId: z.string().regex(/^session_[a-zA-Z0-9-]+$/), ...sessionLocation }).strict(),
     output: sessionManifestSchema,
   },
   add_repository: {
     input: z.object({
       sessionId: z.string().regex(/^session_[a-zA-Z0-9-]+$/),
+      ...sessionLocation,
       operationKey: z.string().min(8).max(200),
       instructions: z.string(),
       repository: z.object({
@@ -75,6 +80,7 @@ export const hostContract = defineRpcContract({
   cleanup_session: {
     input: z.object({
       sessionId: z.string(),
+      ...sessionLocation,
       repositories: z.array(preparedRepositorySchema).min(1).max(MAX_SESSION_REPOSITORIES),
     }),
     output: z.object({ cleaned: z.literal(true) }),

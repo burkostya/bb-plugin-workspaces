@@ -17,6 +17,8 @@ import {
   type Workspace,
   type WorkspaceDraft,
 } from "./contracts";
+import type { WorkspaceLocation } from "./workspace-storage";
+import type { WorkspaceSidebarData } from "./sidebar-contract";
 
 type WorkspaceRow = {
   id: string;
@@ -162,12 +164,18 @@ export const WORKSPACE_MIGRATIONS = [`
   ALTER TABLE sessions ADD COLUMN name TEXT;
 `, `
   ALTER TABLE session_expansions ADD COLUMN base_ref TEXT;
+`, `
+  ALTER TABLE workspaces ADD COLUMN storage_directory TEXT;
+  ALTER TABLE sessions ADD COLUMN storage_directory TEXT;
 `];
 
 const WORKSPACE_PROJECT_ID_METADATA_KEY = "workspace-project-id";
 
 export class WorkspaceStore {
-  constructor(private readonly db: Database.Database) {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly writeDefinition?: (workspace: Workspace, directory: string) => void,
+  ) {
     this.db.pragma("foreign_keys = ON");
   }
 
@@ -178,22 +186,60 @@ export class WorkspaceStore {
     return rows.map((row) => this.hydrate(row));
   }
 
+  sidebar(): WorkspaceSidebarData {
+    const workspaces = new Map<string, WorkspaceSidebarData["workspaces"][number]>();
+    const rows = this.db.prepare(`SELECT w.id, w.name, r.project_id AS projectId
+      FROM workspaces w LEFT JOIN workspace_repositories r ON w.id = r.workspace_id
+      WHERE w.archived_at IS NULL
+      ORDER BY w.pinned DESC, w.name COLLATE NOCASE, w.id, r.ordinal`).all() as
+      Array<{ id: string; name: string; projectId: string | null }>;
+    for (const { id, name, projectId } of rows) {
+      let workspace = workspaces.get(id);
+      if (!workspace) workspaces.set(id, workspace = { id, name, projectIds: [] });
+      if (projectId !== null) workspace.projectIds.push(projectId);
+    }
+    const sessions = this.db.prepare(`SELECT s.thread_id AS threadId, s.workspace_id AS workspaceId
+      FROM sessions s JOIN workspaces w ON w.id = s.workspace_id
+      WHERE w.archived_at IS NULL AND s.thread_id IS NOT NULL`).all() as WorkspaceSidebarData["sessions"];
+    return { workspaces: [...workspaces.values()], sessions, hubProjectId: this.getWorkspaceProjectId() };
+  }
+
   get(id: string): Workspace {
     const row = this.db.prepare("SELECT * FROM workspaces WHERE id = ?").get(id) as WorkspaceRow | undefined;
     if (!row) throw new Error(`Workspace ${id} was not found`);
     return this.hydrate(row);
   }
 
-  create(input: WorkspaceDraft): Workspace {
+  workspaceDirectory(id: string): string | null {
+    const row = this.db.prepare("SELECT storage_directory FROM workspaces WHERE id = ?").get(id) as { storage_directory: string | null } | undefined;
+    return row?.storage_directory ?? null;
+  }
+
+  /** Bind pre-directory definitions for future sessions without relocating old sessions. */
+  bindWorkspaceDirectory(id: string, directory: string): void {
+    this.db.transaction(() => {
+      const result = this.db.prepare("UPDATE workspaces SET storage_directory = ? WHERE id = ? AND storage_directory IS NULL").run(directory, id);
+      if (result.changes === 1) this.persistWorkspaceDefinition(id);
+    })();
+  }
+
+  sessionLocation(id: string): WorkspaceLocation | undefined {
+    const row = this.db.prepare("SELECT workspace_id, storage_directory FROM sessions WHERE id = ?").get(id) as
+      { workspace_id: string | null; storage_directory: string | null } | undefined;
+    return row?.workspace_id && row.storage_directory ? { workspaceId: row.workspace_id, directory: row.storage_directory } : undefined;
+  }
+
+  create(input: WorkspaceDraft, directory: string | null = null): Workspace {
     const draft = workspaceDraftSchema.parse(input);
     const now = Date.now();
     const id = `ws_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
     this.db.transaction(() => {
       this.db.prepare(`INSERT INTO workspaces
-        (id, name, description, instructions, revision, pinned, archived_at, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 1, 0, NULL, ?, ?)`)
-        .run(id, draft.name, draft.description, draft.instructions, now, now);
+        (id, name, description, instructions, revision, pinned, archived_at, created_at, updated_at, storage_directory)
+        VALUES (?, ?, ?, ?, 1, 0, NULL, ?, ?, ?)`)
+        .run(id, draft.name, draft.description, draft.instructions, now, now, directory);
       this.replaceRepositories(id, draft.repositories);
+      this.persistWorkspaceDefinition(id);
     })();
     return this.get(id);
   }
@@ -208,6 +254,7 @@ export class WorkspaceStore {
         .run(draft.name, draft.description, draft.instructions, now, id, expectedRevision);
       if (result.changes !== 1) throw new Error("Workspace revision is stale or the workspace no longer exists");
       this.replaceRepositories(id, draft.repositories);
+      this.persistWorkspaceDefinition(id);
     })();
     return this.get(id);
   }
@@ -227,6 +274,7 @@ export class WorkspaceStore {
       this.db.prepare("INSERT INTO workspace_repositories (workspace_id, project_id, alias, ordinal) VALUES (?, ?, ?, ?)")
         .run(workspaceId, draft.projectId, draft.alias, workspace.repositories.length);
       this.db.prepare("UPDATE workspaces SET revision = revision + 1, updated_at = ? WHERE id = ?").run(Date.now(), workspaceId);
+      this.persistWorkspaceDefinition(workspaceId);
     })();
     return this.get(workspaceId);
   }
@@ -265,9 +313,9 @@ export class WorkspaceStore {
       const repositoriesJson = JSON.stringify(selected);
       this.db.prepare(`INSERT INTO sessions
         (id, name, workspace_id, workspace_name, workspace_revision, instructions, repositories_json, initial_repositories_json,
-         state, request_key, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`)
-        .run(id, name, workspace.id, workspace.name, workspace.revision, workspace.instructions, repositoriesJson, repositoriesJson, requestKey, now, now);
+         state, request_key, created_at, updated_at, storage_directory)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)`)
+        .run(id, name, workspace.id, workspace.name, workspace.revision, workspace.instructions, repositoriesJson, repositoriesJson, requestKey, now, now, this.workspaceDirectory(workspaceId));
       return id;
     })();
     return this.getSession(id);
@@ -487,11 +535,20 @@ export class WorkspaceStore {
     repositories.forEach((repository, ordinal) => insert.run(workspaceId, repository.projectId, repository.alias, ordinal));
   }
 
+  private persistWorkspaceDefinition(id: string): void {
+    if (!this.writeDefinition) return;
+    const directory = this.workspaceDirectory(id);
+    if (directory) this.writeDefinition(this.get(id), directory);
+  }
+
   private patchFlag(id: string, expectedRevision: number, column: "pinned" | "archived_at", value: number | null): Workspace {
-    const result = this.db.prepare(`UPDATE workspaces SET ${column} = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`)
-      .run(value, Date.now(), id, expectedRevision);
-    if (result.changes !== 1) throw new Error("Workspace revision is stale or the workspace no longer exists");
-    return this.get(id);
+    return this.db.transaction(() => {
+      const result = this.db.prepare(`UPDATE workspaces SET ${column} = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`)
+        .run(value, Date.now(), id, expectedRevision);
+      if (result.changes !== 1) throw new Error("Workspace revision is stale or the workspace no longer exists");
+      this.persistWorkspaceDefinition(id);
+      return this.get(id);
+    })();
   }
 
   private hydrate(row: WorkspaceRow): Workspace {

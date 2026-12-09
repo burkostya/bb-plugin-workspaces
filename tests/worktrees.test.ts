@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { experimental_createHostEntryHarness } from "@get-bb/plugin-sdk/testing/host";
+import entry from "../host";
+import { workspaceDataRoot } from "../src/workspace-storage";
 import { hostContract } from "../src/host-contract";
 import {
   addRepository,
@@ -58,6 +61,66 @@ function clonedRepository(name: string): { path: string; originPath: string; def
   git(origin.path, "commit", "-m", "master moved on");
   return { path: clonePath, originPath: origin.path, defaultCommit: git(origin.path, "rev-parse", "HEAD"), featureCommit };
 }
+
+describe("per-workspace storage on a BB host", () => {
+  it("provisions and cleans a session with two real repositories without touching sibling workspace files", async () => {
+    const root = mkdtempSync(join(tmpdir(), "bb-workspaces-host-"));
+    roots.push(root);
+    const dataDir = join(root, "bb-data");
+    mkdirSync(dataDir);
+    const host = experimental_createHostEntryHarness(entry, { experimental_paths: { dataDir, tempDir: root } });
+    try {
+      const directory = join(root, "workspaces");
+      const location = { directory, workspaceId: "ws_0123456789ab" };
+      const sessionId = "session_host";
+      const alpha = repository("alpha");
+      const beta = repository("beta");
+      const prepared = await host.experimental_call("prepare_session", {
+        location, sessionId, workspaceName: "Host integration", instructions: "Shared instructions.",
+        repositories: [
+          { projectId: "alpha", alias: "alpha", sourcePath: alpha.path, baseRef: "main" },
+          { projectId: "beta", alias: "beta", sourcePath: beta.path, baseRef: "main" },
+        ],
+      });
+      const workspaceRoot = join(realpathSync(directory), location.workspaceId);
+      expect(prepared.rootPath).toBe(join(workspaceRoot, "sessions", sessionId));
+      expect(prepared.repositories.map(({ worktreePath }) => git(worktreePath, "rev-parse", "HEAD"))).toEqual([alpha.commit, beta.commit]);
+      expect(await host.experimental_call("read_session", { location, sessionId })).toMatchObject({ sessionId, repositories: prepared.repositories });
+      const notes = join(workspaceRoot, "notes.md");
+      writeFileSync(notes, "Keep me");
+      const dirty = join(prepared.repositories[1]!.worktreePath, "dirty.md");
+      writeFileSync(dirty, "Uncommitted");
+      const cleanRequest = { location, sessionId, repositories: prepared.repositories };
+      await expect(host.experimental_call("cleanup_session", cleanRequest)).rejects.toThrow(/not clean/);
+      expect(prepared.repositories.every(({ worktreePath }) => existsSync(worktreePath))).toBe(true);
+      rmSync(dirty);
+      await expect(host.experimental_call("cleanup_session", cleanRequest)).resolves.toEqual({ cleaned: true });
+      expect(existsSync(prepared.rootPath)).toBe(false);
+      expect(readFileSync(notes, "utf8")).toBe("Keep me");
+      expect(git(alpha.path, "rev-parse", prepared.repositories[0]!.branch)).toBe(alpha.commit);
+      expect(git(beta.path, "rev-parse", prepared.repositories[1]!.branch)).toBe(beta.commit);
+    } finally {
+      await host.experimental_dispose();
+    }
+  });
+
+  it("refuses existing unowned directories, symlinked workspace folders and BB's own data directory", () => {
+    const root = mkdtempSync(join(tmpdir(), "bb-workspaces-storage-"));
+    roots.push(root);
+    const bbDataDir = join(root, "bb-data");
+    const directory = join(root, "workspaces");
+    const location = { directory, workspaceId: "ws_0123456789ab" };
+    mkdirSync(bbDataDir);
+    mkdirSync(join(directory, location.workspaceId), { recursive: true });
+    expect(() => workspaceDataRoot(location, { create: true, bbDataDir })).toThrow(/ownership marker/);
+    const symlinked = { ...location, workspaceId: "ws_aaaaaaaaaaaa" };
+    symlinkSync(bbDataDir, join(directory, symlinked.workspaceId), "dir");
+    expect(() => workspaceDataRoot(symlinked, { create: true, bbDataDir })).toThrow(/not an owned workspace directory/i);
+    symlinkSync(bbDataDir, join(root, "redirect"), "dir");
+    expect(() => workspaceDataRoot({ ...location, directory: join(root, "redirect", "nested") }, { create: true, bbDataDir })).toThrow(/outside BB/);
+    expect(existsSync(join(bbDataDir, "nested"))).toBe(false);
+  });
+});
 
 describe("multi-repository session worktrees", () => {
   it("branches from the freshly fetched default branch and leaves the checkout alone", async () => {

@@ -1,6 +1,5 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { Slot } from "@radix-ui/react-slot";
 
 import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
@@ -106,15 +105,14 @@ function Dialog({
 
 const DialogTrigger = React.forwardRef<
   HTMLButtonElement,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Trigger>
->(({ asChild, children, className, ...props }, ref) => {
+  Omit<React.ComponentPropsWithoutRef<typeof DialogPrimitive.Trigger>, "asChild">
+>(({ children, className, ...props }, ref) => {
   const { isCompactViewport, open, onOpenChange } = useResponsiveDialog();
 
   if (isCompactViewport) {
     return (
       <MobileTrigger
         ref={ref}
-        asChild={asChild}
         open={open}
         onOpenChange={onOpenChange}
         haspopup="dialog"
@@ -129,7 +127,6 @@ const DialogTrigger = React.forwardRef<
   return (
     <DialogPrimitive.Trigger
       ref={ref}
-      asChild={asChild}
       className={getOverlayTriggerClassName(className)}
       onMouseDown={(event) => {
         if (!open) {
@@ -145,16 +142,11 @@ const DialogTrigger = React.forwardRef<
 });
 DialogTrigger.displayName = "DialogTrigger";
 
-interface DialogCloseProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  asChild?: boolean;
-}
-
-const DialogClose = React.forwardRef<HTMLButtonElement, DialogCloseProps>(
-  ({ asChild, onClick, children, ...props }, ref) => {
+const DialogClose = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement>>(
+  ({ onClick, children, ...props }, ref) => {
     const { isCompactViewport, onOpenChange } = useResponsiveDialog();
 
     if (isCompactViewport) {
-      const Comp = asChild ? Slot : "button";
       const handleClick: React.MouseEventHandler<HTMLButtonElement> = (
         event,
       ) => {
@@ -164,16 +156,15 @@ const DialogClose = React.forwardRef<HTMLButtonElement, DialogCloseProps>(
         }
       };
       return (
-        <Comp ref={ref} onClick={handleClick} {...props}>
+        <button ref={ref} onClick={handleClick} {...props}>
           {children}
-        </Comp>
+        </button>
       );
     }
 
     return (
       <DialogPrimitive.Close
         ref={ref}
-        asChild={asChild}
         onClick={onClick}
         {...props}
       >
@@ -306,8 +297,8 @@ DialogFooter.displayName = "DialogFooter";
 
 const DialogTitle = React.forwardRef<
   HTMLHeadingElement,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>
->(({ asChild, className, id, children, ...props }, ref) => {
+  Omit<React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>, "asChild">
+>(({ className, id, children, ...props }, ref) => {
   const { isCompactViewport, titleId, registerTitleId } = useResponsiveDialog();
   const resolvedId = id ?? titleId;
   React.useLayoutEffect(() => {
@@ -326,13 +317,6 @@ const DialogTitle = React.forwardRef<
       ),
       ...props,
     };
-    if (asChild) {
-      return (
-        <Slot ref={ref} {...titleProps}>
-          {children}
-        </Slot>
-      );
-    }
     return (
       <h2 ref={ref} {...titleProps}>
         {children}
@@ -342,7 +326,6 @@ const DialogTitle = React.forwardRef<
   return (
     <DialogPrimitive.Title
       ref={ref}
-      asChild={asChild}
       {...(id === undefined ? {} : { id })}
       className={cn(
         "text-base font-semibold leading-none tracking-tight",
@@ -358,8 +341,8 @@ DialogTitle.displayName = "DialogTitle";
 
 const DialogDescription = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Description>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>
->(({ asChild, className, id, children, ...props }, ref) => {
+  Omit<React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>, "asChild">
+>(({ className, id, children, ...props }, ref) => {
   const { isCompactViewport, descriptionId, registerDescriptionId } =
     useResponsiveDialog();
   const resolvedId = id ?? descriptionId;
@@ -376,13 +359,6 @@ const DialogDescription = React.forwardRef<
       className: cn("text-sm text-muted-foreground", className),
       ...props,
     };
-    if (asChild) {
-      return (
-        <Slot ref={ref} {...descriptionProps}>
-          {children}
-        </Slot>
-      );
-    }
     return (
       <p ref={ref} {...descriptionProps}>
         {children}
@@ -392,7 +368,6 @@ const DialogDescription = React.forwardRef<
   return (
     <DialogPrimitive.Description
       ref={ref}
-      asChild={asChild}
       {...(id === undefined ? {} : { id })}
       className={cn("text-sm text-muted-foreground", className)}
       {...props}

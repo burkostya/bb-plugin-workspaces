@@ -1,9 +1,22 @@
-import { describe, expect, it, vi } from "vitest";
-import { createFakePluginHost, makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createFakePluginHost as fakePluginHost, makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server";
 import { WorkspaceStore } from "../src/store";
-import { DEFAULT_BASE_REF, type SessionSnapshot } from "../src/contracts";
+import { DEFAULT_BASE_REF, type SessionSnapshot, type Workspace } from "../src/contracts";
 import type { PreparedRepository } from "../src/worktrees";
+
+let directory: string;
+beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "bb-workspaces-server-")); });
+afterEach(() => rmSync(directory, { recursive: true, force: true }));
+
+function createFakePluginHost(options: NonNullable<Parameters<typeof fakePluginHost>[0]>) {
+  const dataDir = join(directory, "bb-data");
+  mkdirSync(dataDir, { recursive: true });
+  return fakePluginHost({ ...options, dataDir, settings: { workspacesDirectory: join(directory, "workspaces"), ...options.settings } });
+}
 
 const projects = [
   {
@@ -71,6 +84,7 @@ async function boundaryFixture(updateThread = true) {
     },
     experimental_callHostRpc: async ({ method, input }) => {
       if (method === "ensure_anchor") return { path: "/plugin/anchor" };
+      if (method === "cleanup_session") return { cleaned: true };
       if (method === "prepare_session") {
         const request = input as { sessionId: string; repositories: PreparedRepository[] };
         sessionId = request.sessionId;
@@ -92,12 +106,66 @@ async function boundaryFixture(updateThread = true) {
     },
   });
   await plugin(bb);
-  const workspace = await harness.behavior.callRpc("workspace_create", { name: "Boundary", description: "", instructions: "Trusted snapshot.", repositories: [{ projectId: "proj_auth", alias: "identity" }, { projectId: "proj_gateway", alias: "gateway" }] }) as { id: string; revision: number };
+  const workspace = await harness.behavior.callRpc("workspace_create", { name: "Boundary", description: "", instructions: "Trusted snapshot.", repositories: [{ projectId: "proj_auth", alias: "identity" }, { projectId: "proj_gateway", alias: "gateway" }] }) as Workspace;
   const session = await harness.behavior.callRpc("session_start", { workspaceId: workspace.id, expectedRevision: workspace.revision, hostId: "host_local", projectIds: ["proj_auth"], prompt: "\n  Boundary   check  \nInspect details", requestKey: "boundary-launch" }) as SessionSnapshot;
-  return { bb, harness, session, firstTools, firstSkills, setReadFailure: (value: boolean) => { readFailure = value; }, setFailure: () => { mode = "failed"; } };
+  return { bb, harness, workspace, session, firstTools, firstSkills, setReadFailure: (value: boolean) => { readFailure = value; }, setFailure: () => { mode = "failed"; } };
 }
 
 describe("Workspaces plugin server", () => {
+  it("serves a lightweight membership projection with active workspaces only", async () => {
+    const { workspace, session, harness, setReadFailure } = await boundaryFixture();
+    const before = harness.inspection.experimental_hostRpcCalls.length;
+    setReadFailure(true);
+    expect(await harness.behavior.callRpc("sidebar", null)).toEqual({
+      workspaces: [{ id: workspace.id, name: workspace.name, projectIds: ["proj_auth", "proj_gateway"] }],
+      sessions: [{ threadId: session.threadId, workspaceId: workspace.id }], hubProjectId: "proj_workspaces",
+    });
+    await harness.behavior.callRpc("workspace_set_archived", { id: workspace.id, expectedRevision: workspace.revision, archived: true });
+    expect(await harness.behavior.callRpc("sidebar", null)).toEqual({ workspaces: [], sessions: [], hubProjectId: "proj_workspaces" });
+    expect(harness.inspection.experimental_hostRpcCalls).toHaveLength(before);
+  });
+
+  it("keeps existing workspaces and sessions at their original location after changing settings", async () => {
+    const { workspace, session, harness } = await boundaryFixture();
+    const root = join(directory, "workspaces");
+    const location = { directory: root, workspaceId: workspace.id };
+    const manifest = join(root, workspace.id, "workspace.json");
+    expect(JSON.parse(readFileSync(manifest, "utf8"))).toEqual({ version: 1, ...workspace });
+    const userFile = join(root, workspace.id, "notes.md");
+    writeFileSync(userFile, "Do not touch\n");
+    await expect(harness.behavior.setSettings({ workspacesDirectory: "relative/directory" })).rejects.toThrow();
+    const nextRoot = join(directory, "next");
+    await harness.behavior.setSettings({ workspacesDirectory: nextRoot });
+    const draft = { name: "After the change", description: "Updated", instructions: "New instructions", repositories: workspace.repositories };
+    const updated = await harness.behavior.callRpc("workspace_update", { id: workspace.id, expectedRevision: workspace.revision, draft }) as Workspace;
+    const next = await harness.behavior.callRpc("workspace_create", draft) as Workspace;
+    expect(JSON.parse(readFileSync(manifest, "utf8"))).toEqual({ version: 1, ...updated });
+    expect(JSON.parse(readFileSync(join(nextRoot, next.id, "workspace.json"), "utf8"))).toEqual({ version: 1, ...next });
+
+    expect(await harness.behavior.callRpc("session_add_repository", { threadId: "thr_first", projectId: "proj_gateway", requestKey: "pin-storage" })).toMatchObject({ added: true });
+    await harness.behavior.callRpc("dashboard", null);
+    await harness.behavior.callRpc("session_archive", { id: session.id });
+    await harness.behavior.callRpc("workspace_remove", { id: workspace.id, expectedRevision: updated.revision });
+    await harness.behavior.callRpc("session_cleanup", { id: session.id });
+    for (const method of ["prepare_session", "add_repository", "read_session", "cleanup_session"]) {
+      const calls = harness.inspection.experimental_hostRpcCalls.filter((call) => call.method === method);
+      expect(calls.length).toBeGreaterThan(0);
+      for (const call of calls) expect(call.input).toMatchObject({ location });
+    }
+    expect(readFileSync(userFile, "utf8")).toBe("Do not touch\n");
+  });
+
+  it("does not register a workspace when its directory cannot be created", async () => {
+    const root = join(directory, "not-a-directory");
+    writeFileSync(root, "existing material\n");
+    const { bb, harness } = createFakePluginHost({ settings: { workspacesDirectory: root }, sdk: { projects: { list: async () => projects } } });
+    await plugin(bb);
+    await expect(harness.behavior.callRpc("workspace_create", {
+      name: "Failure", description: "", instructions: "", repositories: [{ projectId: "proj_auth", alias: "identity" }],
+    })).rejects.toThrow();
+    expect(await harness.behavior.callRpc("dashboard", null)).toMatchObject({ workspaces: [] });
+    expect(readFileSync(root, "utf8")).toBe("existing material\n");
+  });
   it("defaults a session to each repository's default branch and honours an explicit base", async () => {
     const fixture = await boundaryFixture();
     expect(fixture.session.repositories.map((repository) => repository.baseRef)).toEqual([DEFAULT_BASE_REF]);
@@ -636,6 +704,7 @@ describe("Workspaces plugin server", () => {
       input: {
         sessionId,
         operationKey: expect.stringMatching(/^agent-/),
+        location: { workspaceId: workspace.id, directory: join(directory, "workspaces") },
         instructions: "Coordinate the services.",
         repository: { projectId: "proj_gateway", alias: "gateway", sourcePath: "/repos/gateway", baseRef: DEFAULT_BASE_REF },
       },
@@ -656,6 +725,7 @@ describe("Workspaces plugin server", () => {
       input: {
         sessionId,
         operationKey: "manual-billing-1",
+        location: { workspaceId: workspace.id, directory: join(directory, "workspaces") },
         instructions: "Coordinate the services.",
         repository: { projectId: "proj_billing", alias: "billing", sourcePath: "/repos/billing", baseRef: DEFAULT_BASE_REF },
       },

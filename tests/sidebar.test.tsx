@@ -1,0 +1,272 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { loadPluginApp, renderSlot, type RenderSlotOptions } from "@get-bb/plugin-sdk/testing/app";
+import type { PluginSidebarProject, PluginSidebarThread } from "@get-bb/plugin-sdk/app";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SIDEBAR_TAG, type WorkspaceSidebarData } from "../src/sidebar-contract";
+import { CompactViewportOverrideProvider } from "../components/ui/hooks/use-compact-viewport";
+
+afterEach(cleanup);
+
+function project(id: string, name: string, isPersonal = false): PluginSidebarProject {
+  return { id, name, isPersonal, href: `/projects/${id}`, settingsHref: `/projects/${id}/settings` };
+}
+
+function thread(id: string, projectId: string, title: string, overrides: Partial<PluginSidebarThread> = {}): PluginSidebarThread {
+  return {
+    id, projectId, title, displayTitle: title, titleFallback: null, href: `/projects/${projectId}/threads/${id}`,
+    parentThreadId: null, lifecycleOwnerThreadId: null, parentNotifications: "auto", sourceThreadId: null,
+    sectionId: null, originKind: null, originPluginId: null, providerId: "pi", status: "idle", runtimeStatus: "idle",
+    queuedWork: "none", hasPendingInteraction: false, activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 },
+    indicator: "none", indicatorLabel: null, isUnread: false, isPinned: false, pinnedAt: null, pinSortKey: null,
+    isArchived: false, archivedAt: null, isHidden: false, environment: null, host: null,
+    createdAt: 1, updatedAt: 1, lastReadAt: null, latestAttentionAt: 1, ...overrides,
+  };
+}
+
+const sidebarProjects = [project("proj_shared", "Shared API"), project("proj_app", "Frontend"),
+  project("proj_loose", "Unassigned repo"), project("proj_personal", "Personal", true), project("proj_hub", "Workspace Hub")];
+const sidebarThreads = [thread("thr_shared", "proj_shared", "Update API"), thread("thr_unassigned", "proj_loose", "Loose thread"),
+  thread("thr_personal", "proj_personal", "Personal thread", { indicator: "unread-success", isUnread: true }), thread("thr_session", "proj_hub", "Cross-repo task"),
+  thread("thr_old", "proj_shared", "Archived task", { isArchived: true, archivedAt: 2 }),
+  thread("thr_internal", "proj_shared", "Internal helper", { isHidden: true })];
+const membership: WorkspaceSidebarData = {
+  workspaces: [{ id: "ws_a", name: "Product", projectIds: ["proj_shared", "proj_app"] },
+    { id: "ws_b", name: "Platform", projectIds: ["proj_shared"] }],
+  sessions: [{ threadId: "thr_session", workspaceId: "ws_a" }], hubProjectId: "proj_hub",
+};
+
+async function renderSidebar(readMembership: () => WorkspaceSidebarData = () => membership, options: RenderSlotOptions = {}, isCompactViewport = true, subPath = "") {
+  const app = await loadPluginApp(() => import("../app"));
+  const Sidebar = app.navPanels.find(({ id }) => id === "workspaces")?.experimental_sidebar;
+  if (!Sidebar) throw new Error("Missing Workspace section sidebar registration");
+  return renderSlot({ component: (props: { subPath: string }) => <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
+    <Sidebar {...props} />
+  </CompactViewportOverrideProvider> }, { subPath }, {
+    context: { projectId: "proj_shared", threadId: "thr_shared" },
+    ...options,
+    rpc: { sidebar: readMembership, listPreferences: () => ({ preferences: { rowActions: ["bb--core/archive"] } }), ...options.rpc },
+    sidebarThreads: options.sidebarThreads ?? { status: "ready", projects: sidebarProjects, threads: sidebarThreads },
+  });
+}
+
+describe("Workspace sidebar", () => {
+  it("renders real BB projects and threads under each workspace without losing unassigned or personal threads", async () => {
+    const view = await renderSidebar(() => membership, {}, true, "thread/thr_shared");
+    const product = within(await view.findByRole("region", { name: "Product" }));
+    const platform = within(view.getByRole("region", { name: "Platform" }));
+    const productThread = within(product.getByRole("region", { name: "Shared API" })).getByRole("link", { name: "Open Update API" });
+    const platformThread = within(platform.getByRole("region", { name: "Shared API" })).getByRole("link", { name: "Open Update API" });
+    expect(productThread.getAttribute("href")).toBe("/plugins/workspaces/workspaces/thread/thr_shared");
+    expect(platformThread.getAttribute("href")).toBe(productThread.getAttribute("href"));
+    expect(productThread.getAttribute("aria-current")).toBe("page");
+    expect(platformThread.getAttribute("aria-current")).toBe("page");
+    expect(view.getByRole("link", { name: "Open Personal thread" }).getAttribute("aria-current")).toBeNull();
+    expect(productThread.hasAttribute("data-sidebar-thread-shortcut-target")).toBe(true);
+    expect(platformThread.hasAttribute("data-sidebar-thread-shortcut-target")).toBe(false);
+    expect(within(product.getByRole("region", { name: "Multi-repo sessions" })).getByRole("link", { name: "Open Cross-repo task" })).toBeTruthy();
+    expect(view.queryByRole("region", { name: "Workspace Hub" })).toBeNull();
+    const unassigned = within(view.getByRole("region", { name: "Without a workspace" }));
+    expect(within(unassigned.getByRole("region", { name: "Personal" })).getByRole("link", { name: "Open Personal thread" })).toBeTruthy();
+    expect(unassigned.getByRole("link", { name: "Open Loose thread" })).toBeTruthy();
+    expect(view.queryByRole("link", { name: "Open Internal helper" })).toBeNull();
+    expect(view.queryByRole("link", { name: "Open Archived task" })).toBeNull();
+    const create = view.getByRole("button", { name: "Create a workspace" });
+    expect(create.textContent).toBe("");
+    expect(create.nextElementSibling).toBe(view.getByRole("button", { name: "Show archived threads" }));
+    fireEvent.click(create);
+    expect(view.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "workspaces", options: { subPath: "new" } });
+    fireEvent.click(view.getByRole("button", { name: "Show archived threads" }));
+    expect(product.getByRole("link", { name: "Open Archived task" })).toBeTruthy();
+    view.lifecycle.unmount();
+  });
+
+  it("nests visible descendants under parents in each workspace without duplicating shortcut targets", async () => {
+    const child = thread("thr_child", "proj_shared", "Child", { parentThreadId: "thr_shared", updatedAt: 3 });
+    const olderChild = thread("thr_older_child", "proj_shared", "Older child", { parentThreadId: "thr_shared", updatedAt: 2 });
+    const grandchild = thread("thr_grandchild", "proj_shared", "Grandchild", { parentThreadId: child.id, updatedAt: 4 });
+    const view = await renderSidebar(() => membership, {
+      sidebarThreads: { status: "ready", projects: sidebarProjects, threads: [...sidebarThreads, olderChild, grandchild, child] },
+    }, true, "thread/thr_child");
+    for (const workspace of ["Product", "Platform"]) {
+      const repo = within(within(await view.findByRole("region", { name: workspace })).getByRole("region", { name: "Shared API" }));
+      const parent = repo.getByRole("link", { name: "Open Update API" });
+      const childLink = repo.getByRole("link", { name: "Open Child" });
+      const grandchildLink = repo.getByRole("link", { name: "Open Grandchild" });
+      const children = parent.closest("li")!.querySelector<HTMLUListElement>(":scope > ul")!;
+      expect(childLink.closest("li")?.parentElement).toBe(children);
+      expect(grandchildLink.closest("ul")?.parentElement).toBe(childLink.closest("li"));
+      expect(within(children).getAllByRole("link").map((link) => link.getAttribute("aria-label")))
+        .toEqual(["Open Child", "Open Grandchild", "Open Older child"]);
+      expect(childLink.getAttribute("aria-current")).toBe("page");
+      expect(childLink.hasAttribute("data-sidebar-thread-shortcut-target")).toBe(workspace === "Product");
+    }
+  });
+
+  it("shows a working loader on a project row only while any thread in its subtree is busy", async () => {
+    const busy = thread("thr_busy", "proj_shared", "Busy task", { status: "active" });
+    const startingChild = thread("thr_starting_child", "proj_shared", "Starting child", { parentThreadId: "thr_busy", status: "starting" });
+    const idle = thread("thr_idle", "proj_app", "Idle frontend", { status: "idle" });
+    const view = await renderSidebar(() => membership, {
+      sidebarThreads: { status: "ready", projects: sidebarProjects, threads: [...sidebarThreads, busy, startingChild, idle] },
+    });
+    const product = within(await view.findByRole("region", { name: "Product" }));
+    const shared = product.getByRole("region", { name: "Shared API" });
+    expect(within(shared).getByRole("status", { name: "Shared API has working threads" })).toBeTruthy();
+    // The busy thread's workspace row stays free of a loader.
+    expect(product.queryByRole("status", { name: "Product has working threads" })).toBeNull();
+    // A sibling project without busy threads has none either.
+    const frontend = within(product.getByRole("region", { name: "Frontend" }));
+    expect(frontend.queryByRole("status")).toBeNull();
+    view.lifecycle.unmount();
+
+    const quiet = await renderSidebar(() => membership, {
+      sidebarThreads: { status: "ready", projects: sidebarProjects, threads: [...sidebarThreads, thread("thr_stopping", "proj_shared", "Stopping task", { status: "stopping" })] },
+    }, true, "");
+    const productQuiet = within(await quiet.findByRole("region", { name: "Product" }));
+    expect(within(productQuiet.getByRole("region", { name: "Shared API" })).getByRole("status", { name: /has working threads/ })).toBeTruthy();
+    quiet.lifecycle.unmount();
+
+    const settled = await renderSidebar(() => membership, {
+      sidebarThreads: { status: "ready", projects: sidebarProjects, threads: [...sidebarThreads, thread("thr_done", "proj_shared", "Done task", { status: "idle" })] },
+    });
+    const productSettled = within(await settled.findByRole("region", { name: "Product" }));
+    expect(productSettled.getByRole("region", { name: "Shared API" }).querySelector("[role=status]")).toBeNull();
+    settled.lifecycle.unmount();
+  });
+
+  it("keeps children at the group root when their parent is filtered out or belongs to another group", async () => {
+    const threads = [...sidebarThreads,
+      thread("thr_live_child", "proj_shared", "Active child", { parentThreadId: "thr_old" }),
+      thread("thr_hidden_child", "proj_shared", "Visible child of hidden parent", { parentThreadId: "thr_internal" }),
+      thread("thr_session_child", "proj_shared", "Project child of session", { parentThreadId: "thr_session" }),
+      thread("thr_other_project_child", "proj_app", "Child in Frontend", { parentThreadId: "thr_shared" }),
+    ];
+    const view = await renderSidebar(() => membership, { sidebarThreads: { status: "ready", projects: sidebarProjects, threads } });
+    const product = within(await view.findByRole("region", { name: "Product" }));
+    for (const [projectName, title] of [
+      ["Shared API", "Active child"], ["Shared API", "Visible child of hidden parent"],
+      ["Shared API", "Project child of session"], ["Frontend", "Child in Frontend"],
+    ]) {
+      const repo = within(product.getByRole("region", { name: projectName }));
+      const link = repo.getByRole("link", { name: `Open ${title}` });
+      expect(link.closest("li")?.parentElement).toBe(repo.getByRole("list"));
+    }
+    expect(product.queryByRole("link", { name: "Open Internal helper" })).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "Show archived threads" }));
+    const archivedParent = product.getByRole("link", { name: "Open Archived task" });
+    expect(within(archivedParent.closest("li")!).getByRole("link", { name: "Open Active child" })).toBeTruthy();
+  });
+
+  it("opens threads and the project composer inside Workspaces, expanding the project if needed", async () => {
+    const view = await renderSidebar();
+    const platform = within(await view.findByRole("region", { name: "Platform" }));
+    fireEvent.click(view.getByRole("button", { name: "Collapse Product" }));
+    const threadLink = platform.getByRole("link", { name: "Open Update API" });
+    expect(view.getAllByRole("link", { name: "Open Update API" })).toHaveLength(1);
+    expect(threadLink.hasAttribute("data-sidebar-thread-shortcut-target")).toBe(true);
+    fireEvent.click(threadLink);
+    fireEvent.click(platform.getByRole("button", { name: "Shared API" }));
+    expect(platform.queryByRole("link", { name: "Open Update API" })).toBeNull();
+    const createThread = platform.getByRole("button", { name: "New thread in Shared API" });
+    expect(createThread.closest(".bb-sidebar-hover-actions")?.getAttribute("data-sidebar-hover-actions-mobile")).toBe("always");
+    fireEvent.click(createThread);
+    expect(platform.getByRole("link", { name: "Open Update API" })).toBeTruthy();
+    expect(view.inspection.navigateCalls).toEqual([
+      { method: "toPluginPanel", path: "workspaces", options: { subPath: "thread/thr_shared" } },
+      { method: "toPluginPanel", path: "workspaces", options: { subPath: "compose/proj_shared" } },
+    ]);
+    view.lifecycle.unmount();
+  });
+
+  it("highlights the selected workspace and opens its overview or settings from the row", async () => {
+    const view = await renderSidebar(() => membership, {}, true, "workspace/ws_a/settings");
+    const product = within(await view.findByRole("region", { name: "Product" }));
+    const overview = product.getByRole("link", { name: "Product" });
+    expect(overview.getAttribute("aria-current")).toBe("page");
+    fireEvent.click(overview);
+    fireEvent.click(product.getByRole("button", { name: "Settings for Product" }));
+    fireEvent.click(view.getByRole("button", { name: "Manage workspaces" }));
+    expect(view.inspection.navigateCalls).toEqual([
+      { method: "toPluginPanel", path: "workspaces", options: { subPath: "workspace/ws_a" } },
+      { method: "toPluginPanel", path: "workspaces", options: { subPath: "workspace/ws_a/settings" } },
+      { method: "toPluginPanel", path: "workspaces", options: { subPath: "manage" } },
+    ]);
+    const unassigned = within(view.getByRole("region", { name: "Without a workspace" }));
+    expect(unassigned.queryByRole("button", { name: /Settings for/ })).toBeNull();
+  });
+
+  it("refreshes membership after a workspace change and keeps session threads reachable after removal", async () => {
+    let next = membership;
+    const view = await renderSidebar(() => next);
+    await view.findByRole("region", { name: "Product" });
+    next = { workspaces: [], sessions: [], hubProjectId: "proj_hub" };
+    await view.behavior.experimental_invalidateRpc([SIDEBAR_TAG]);
+    await waitFor(() => expect(view.queryByRole("region", { name: "Product" })).toBeNull());
+    const unassigned = within(view.getByRole("region", { name: "Without a workspace" }));
+    expect(unassigned.getByRole("link", { name: "Open Update API" })).toBeTruthy();
+    expect(within(unassigned.getByRole("region", { name: "Workspace Hub" })).getByRole("link", { name: "Open Cross-repo task" })).toBeTruthy();
+    expect(view.getByRole("button", { name: "Create a workspace" })).toBeTruthy();
+    view.lifecycle.unmount();
+  });
+
+  it("uses the built-in row-action preferences and edits them from the thread menu", async () => {
+    let keys = ["bb--core/pin"];
+    const save = vi.fn((input: unknown) => {
+      const { key, value } = input as { key: string; value: string[] };
+      keys = value;
+      return { key, value };
+    });
+    const pin = vi.fn(async () => {});
+    const entries = [
+      { key: "bb--core/pin", pluginId: "bb--core", group: "state", action: { label: "Pin", icon: "Pin", run: pin } },
+      { key: "push/notifications", pluginId: "push", group: "state", action: { label: "Notifications", icon: "Bell", detail: "On", run: async () => {},
+        choices: { items: [{ id: "mute", label: "Mute" }] } } },
+    ] as const;
+    const view = await renderSidebar(() => membership, {
+      rpc: { listPreferences: () => ({ preferences: { rowActions: keys } }), setPreference: save },
+      threadActions: () => entries,
+      threadActionRegistrations: entries.map(({ key, pluginId, action }) => ({ key, pluginId, title: action.label, icon: action.icon })),
+    }, false);
+    const personal = within(view.getByRole("region", { name: "Personal" }));
+    fireEvent.click(await personal.findByRole("button", { name: "Pin" }));
+    expect(pin).toHaveBeenCalledOnce();
+    expect(view.inspection.navigateCalls).toEqual([]);
+    const trigger = personal.getByRole("button", { name: "Thread actions" });
+    const toolbar = trigger.closest(".bb-sidebar-hover-actions");
+    const row = trigger.closest(".bb-sidebar-hover-actions-row");
+    expect(toolbar?.hasAttribute("data-sidebar-hover-actions-open")).toBe(false);
+    expect(row?.querySelector(".bb-sidebar-hover-actions-fade [data-thread-status-glyph='unread-success']")).toBeTruthy();
+    fireEvent.click(trigger);
+    expect(toolbar?.getAttribute("data-sidebar-hover-actions-open")).toBe("true");
+    expect(row?.querySelector(".bb-sidebar-hover-actions-fade")?.getAttribute("data-sidebar-hover-actions-open")).toBe("true");
+    fireEvent.click(view.getByRole("menuitem", { name: "Customize actions" }));
+    const editor = within(await view.findByRole("dialog", { name: "Customize actions" }));
+    expect((editor.getByRole("combobox", { name: "Button 1" }) as HTMLSelectElement).value).toBe("bb--core/pin");
+    fireEvent.change(editor.getByRole("combobox", { name: "Button 1" }), { target: { value: "push/notifications" } });
+    fireEvent.click(editor.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.queryByRole("dialog", { name: "Customize actions" })).toBeNull());
+    expect(save).toHaveBeenCalledWith({ key: "rowActions", value: ["push/notifications"] });
+    expect(personal.queryByRole("button", { name: "Pin" })).toBeNull();
+    expect(toolbar?.hasAttribute("data-sidebar-hover-actions-open")).toBe(false);
+    const choiceTrigger = await personal.findByRole("button", { name: "Notifications, On" });
+    expect(choiceTrigger.getAttribute("aria-haspopup")).toBe("menu");
+    view.lifecycle.unmount();
+  });
+
+  it("adds a separate Workspaces destination without replacing the Home thread list", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const workspaces = app.navPanels.find(({ id }) => id === "workspaces");
+    expect(workspaces?.experimental_sidebar).toBeTypeOf("function");
+    expect(workspaces?.experimental_hideFromNavigation).not.toBe(true);
+    expect(app.threadLists).toEqual([]);
+    expect(app.experimentalSidebarFooterItems).toEqual([]);
+  });
+
+  it("keeps projects and threads visible when membership fails", async () => {
+    const view = await renderSidebar(() => { throw new Error("Unavailable"); });
+    expect(await view.findByText(/Could not load workspaces/)).toBeTruthy();
+    expect(view.getByRole("link", { name: "Open Personal thread" })).toBeTruthy();
+    view.lifecycle.unmount();
+  });
+});

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act, fireEvent } from "@testing-library/react";
+import { act, fireEvent, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import type { ExperimentalTabRegistration } from "@get-bb/plugin-sdk/app";
 
 const project = {
   id: "proj_auth",
@@ -158,7 +160,120 @@ describe("repository approval interaction", () => {
 });
 
 describe("Workspaces page", () => {
-  beforeEach(() => globalThis.localStorage.clear());
+  beforeEach(() => {
+    globalThis.localStorage.clear();
+    globalThis.sessionStorage.clear();
+    globalThis.history.replaceState(null, "", "/");
+  });
+
+  it("reopens the last foreground Workspaces thread after leaving and returning", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const panel = app.navPanels[0]!;
+    const root = "/plugins/workspaces/workspaces";
+    globalThis.history.replaceState(null, "", `${root}/thread/thr_auth`);
+    renderSlot(panel, { subPath: "thread/thr_auth" }).lifecycle.unmount();
+    globalThis.history.replaceState(null, "", "/threads/thr_home");
+    renderSlot(panel, { subPath: "thread/thr_background" }).lifecycle.unmount();
+    const background = renderSlot(panel, { subPath: "" }, { rpc: {
+      dashboard: () => ({ workspaces: [], sessions: [], projects: [] }),
+    } });
+    expect(background.inspection.navigateCalls).toEqual([]);
+    await background.findByText(/No workspaces yet/);
+    background.lifecycle.unmount();
+
+    globalThis.history.replaceState(null, "", root);
+    const reopened = renderSlot(panel, { subPath: "" });
+    expect(reopened.inspection.navigateCalls).toEqual([
+      { method: "toPluginPanel", path: "workspaces", options: { subPath: "thread/thr_auth", replace: true } },
+    ]);
+    reopened.lifecycle.unmount();
+
+    globalThis.history.replaceState(null, "", `${root}/manage`);
+    const manage = renderSlot(panel, { subPath: "manage" }, { rpc: {
+      dashboard: () => ({ workspaces: [], sessions: [], projects: [] }),
+    } });
+    await manage.findByText(/No workspaces yet/);
+    expect(manage.inspection.navigateCalls).toEqual([]);
+    manage.lifecycle.unmount();
+  });
+
+  it("opens management on first entry without keeping the empty entry URL in history", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    globalThis.history.replaceState(null, "", "/plugins/workspaces/workspaces");
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "" });
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toPluginPanel", path: "workspaces", options: { subPath: "manage", replace: true } },
+    ]);
+    slot.lifecycle.unmount();
+  });
+
+  it("shows the host chat on a Workspaces thread route with a separate action for the full thread page", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "thread/thr_auth" });
+    const chat = slot.getByTestId("bb-thread-chat");
+    expect(chat.getAttribute("data-thread-id")).toBe("thr_auth");
+    expect(chat.getAttribute("data-variant")).toBe("full");
+    expect(slot.inspection.rpcCalls).toEqual([]);
+    expect(slot.inspection.navigateCalls).toEqual([]);
+    fireEvent.click(slot.getByRole("button", { name: "Open full thread" }));
+    expect(slot.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_auth" }]);
+    slot.lifecycle.unmount();
+  });
+
+  it("seeds the native composer with the selected project and opens the new chat inside Workspaces", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const thread = makeThreadResponse({ id: "thr_new", projectId: "proj_auth" });
+    const spawn = deferred<typeof thread>();
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "compose/proj_auth" }, {
+      sdk: { threads: { spawn: () => spawn.promise } },
+    });
+    const composer = slot.getByTestId("bb-new-thread-composer");
+    expect(composer.getAttribute("data-default-project-id")).toBe("proj_auth");
+    expect(composer.getAttribute("data-draft-key")).toBe("workspaces:project:proj_auth");
+    expect(composer.getAttribute("data-focus-request")).toBe("1");
+    const text = "Check project configuration";
+    fireEvent.change(slot.getByTestId("bb-new-thread-composer-input"), { target: { value: text } });
+    fireEvent.click(slot.getByTestId("bb-new-thread-composer-submit"));
+    expect(slot.inspection.sdkCalls).toEqual([
+      expect.objectContaining({ method: "threads.spawn", args: [expect.objectContaining({
+        projectId: "proj_auth", origin: "app", input: [{ type: "text", text, mentions: [] }],
+      })] }),
+    ]);
+    expect(slot.inspection.navigateCalls).toEqual([]);
+    await act(async () => spawn.resolve(thread));
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toPluginPanel", path: "workspaces", options: { subPath: "thread/thr_new", replace: true } },
+    ]);
+    slot.lifecycle.unmount();
+  });
+
+  it("does not navigate on late submission success after switching projects", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const panel = app.navPanels[0]!;
+    const thread = makeThreadResponse({ id: "thr_new", projectId: "proj_auth" });
+    const spawn = deferred<typeof thread>();
+    const slot = renderSlot(panel, { subPath: "compose/proj_auth" }, {
+      sdk: { threads: { spawn: () => spawn.promise } },
+    });
+    fireEvent.click(slot.getByTestId("bb-new-thread-composer-submit"));
+    const Panel = panel.component;
+    slot.lifecycle.rerender(<Panel subPath="compose/proj_gateway" />);
+    expect(slot.getByTestId("bb-new-thread-composer").getAttribute("data-default-project-id")).toBe("proj_gateway");
+    await act(async () => spawn.resolve(thread));
+    expect(slot.inspection.navigateCalls).toEqual([]);
+    slot.lifecycle.unmount();
+  });
+
+  it("opens a saved session's chat inside Workspaces", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "workspace/ws_auth" }, { rpc: {
+      dashboard: () => ({ workspaces: [workspace], sessions: [activeSession], projects: [project, gatewayProject] }),
+      repository_bases: () => ({ repositories: [] }),
+    } });
+    fireEvent.click(await slot.findByRole("button", { name: "Open thread" }));
+    expect(slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "workspaces", options: { subPath: "thread/thr_auth" } }]);
+    slot.lifecycle.unmount();
+  });
 
   it("creates a workspace from selected BB projects", async () => {
     const app = await loadPluginApp(() => import("../app"));
@@ -189,6 +304,36 @@ describe("Workspaces page", () => {
     slot.lifecycle.unmount();
   });
 
+  it("opens the exact workspace's settings from its sidebar route and closes to its overview", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const other = { ...workspace, id: "ws_other", name: "Another workspace" };
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "workspace/ws_auth/settings" }, { rpc: {
+      dashboard: () => ({ workspaces: [other, workspace], sessions: [], projects: [project, gatewayProject] }),
+    } });
+    const dialog = within(await slot.findByRole("dialog", { name: "Workspace settings" }));
+    expect((dialog.getByLabelText("Workspace name") as HTMLInputElement).value).toBe("Authentication");
+    expect((dialog.getByRole("checkbox", { name: "identity-service" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(slot.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "workspaces", options: { subPath: "workspace/ws_auth", replace: true } });
+    slot.lifecycle.unmount();
+  });
+
+  it("keeps create errors inside the dialog and retains the draft", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "new" }, { rpc: {
+      dashboard: () => ({ workspaces: [], sessions: [], projects: [project] }),
+      workspace_create: () => { throw new Error("Could not bind workspace directory"); },
+    } });
+    const dialog = within(await slot.findByRole("dialog", { name: "Create workspace" }));
+    const name = await dialog.findByLabelText("Workspace name") as HTMLInputElement;
+    fireEvent.change(name, { target: { value: "Authentication" } });
+    fireEvent.click(dialog.getByRole("checkbox", { name: "identity-service" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Create workspace" }));
+    expect((await dialog.findByRole("alert")).textContent).toContain("Could not bind workspace directory");
+    expect(name.value).toBe("Authentication");
+    slot.lifecycle.unmount();
+  });
+
   it("searches hundreds of repositories and keeps selection visible across filters", async () => {
     const app = await loadPluginApp(() => import("../app"));
     const projects = Array.from({ length: 250 }, (_, index) => ({
@@ -202,16 +347,16 @@ describe("Workspaces page", () => {
     } });
 
     fireEvent.click(await slot.findByRole("button", { name: /new workspace/i }));
-    expect(await slot.findByText("0 / 100 selected")).toBeTruthy();
-    fireEvent.change(slot.getByRole("searchbox", { name: "Search repositories" }), { target: { value: "group-24" } });
+    expect(await slot.findByText("0 selected")).toBeTruthy();
+    fireEvent.change(slot.getByRole("searchbox", { name: "Search projects" }), { target: { value: "group-24" } });
     expect(slot.getAllByRole("checkbox")).toHaveLength(10);
     fireEvent.click(slot.getByRole("button", { name: "Select visible" }));
-    expect(slot.getByText("10 / 100 selected")).toBeTruthy();
-    fireEvent.click(slot.getByRole("button", { name: "Selected repositories" }));
+    expect(slot.getByText("10 selected")).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: "Selected" }));
     expect(slot.getAllByRole("checkbox")).toHaveLength(10);
     expect(slot.getByText("service-240")).toBeTruthy();
     fireEvent.click(slot.getByRole("button", { name: "Clear visible" }));
-    expect(slot.getByText("0 / 100 selected")).toBeTruthy();
+    expect(slot.getByText("0 selected")).toBeTruthy();
     slot.lifecycle.unmount();
   });
 
@@ -229,7 +374,7 @@ describe("Workspaces page", () => {
 
     fireEvent.click(await slot.findByRole("button", { name: /new workspace/i }));
     fireEvent.click(await slot.findByRole("button", { name: "Select visible" }));
-    expect(slot.getByText("100 / 100 selected")).toBeTruthy();
+    expect(slot.getByText("100 selected")).toBeTruthy();
     expect(slot.getByText("25 visible repositories were not selected because a workspace can contain at most 100.")).toBeTruthy();
     slot.lifecycle.unmount();
   });
@@ -243,16 +388,16 @@ describe("Workspaces page", () => {
 
     const identity = await first.findByRole("checkbox", { name: "Use identity-service" });
     const gateway = first.getByRole("checkbox", { name: "Use api-gateway" });
-    expect(identity.getAttribute("data-state")).toBe("checked");
-    expect(gateway.getAttribute("data-state")).toBe("checked");
+    expect((identity as HTMLInputElement).checked).toBe(true);
+    expect((gateway as HTMLInputElement).checked).toBe(true);
     expect(first.queryByText("Primary repository")).toBeNull();
     fireEvent.click(gateway);
-    expect(gateway.getAttribute("data-state")).toBe("unchecked");
+    expect((gateway as HTMLInputElement).checked).toBe(false);
     first.lifecycle.unmount();
 
     const reopened = renderSlot(app.navPanels[0]!, { subPath: "" }, { rpc });
-    expect((await reopened.findByRole("checkbox", { name: "Use identity-service" })).getAttribute("data-state")).toBe("checked");
-    expect(reopened.getByRole("checkbox", { name: "Use api-gateway" }).getAttribute("data-state")).toBe("unchecked");
+    expect((await reopened.findByRole("checkbox", { name: "Use identity-service" }) as HTMLInputElement).checked).toBe(true);
+    expect((reopened.getByRole("checkbox", { name: "Use api-gateway" }) as HTMLInputElement).checked).toBe(false);
     reopened.lifecycle.unmount();
   });
 
@@ -352,12 +497,21 @@ describe("Workspaces page", () => {
   });
 });
 
+const repositoryTabProps = { threadId: "thr_auth", params: null, environment: null };
+
+async function repositoriesTab() {
+  const app = await loadPluginApp(() => import("../app"));
+  const tab = app.tabs.find((item): item is Extract<ExperimentalTabRegistration, { context: { kind: "thread" }; availability: "action" }> =>
+    item.id === "repositories" && item.context.kind === "thread" && item.availability === "action");
+  if (!tab) throw new Error("Missing Repositories tab");
+  return tab;
+}
+
 describe("Repositories panel", () => {
   it("keeps a pending request retryable when reconciliation removes its option", async () => {
-    const app = await loadPluginApp(() => import("../app"));
     const calls: Array<{ requestKey: string }> = [];
     let available = true;
-    const slot = renderSlot(app.threadPanelActions[0]!, { threadId: "thr_auth", params: null }, { rpc: {
+    const slot = renderSlot(await repositoriesTab(), repositoryTabProps, { rpc: {
       dashboard: () => ({ workspaces: [workspace], sessions: [activeSession], projects: [project, gatewayProject] }),
       session_expansion_options: () => ({ session: activeSession, repositories: available ? [expansionOption] : [] }),
       session_add_repository: (input: unknown) => { calls.push(input as typeof calls[number]); return { added: false, outcome: "pending", error: "Pending database recovery", alias: "gateway", worktreePath: null, policy: "ask", session: activeSession }; },
@@ -374,9 +528,8 @@ describe("Repositories panel", () => {
     slot.lifecycle.unmount();
   });
   it.each(["failed", "pending", "cancelled"])("retains request identity after a resolved %s result and rotates on deliberate target change", async (outcome) => {
-    const app = await loadPluginApp(() => import("../app"));
     const calls: Array<{ projectId: string; requestKey: string }> = [];
-    const slot = renderSlot(app.threadPanelActions[0]!, { threadId: "thr_auth", params: null }, { rpc: {
+    const slot = renderSlot(await repositoriesTab(), repositoryTabProps, { rpc: {
       dashboard: () => ({ workspaces: [workspace], sessions: [activeSession], projects: [project, gatewayProject] }),
       session_expansion_options: () => ({ session: activeSession, repositories: [expansionOption, billingOption] }),
       session_add_repository: (input: unknown) => { calls.push(input as typeof calls[number]); return { added: false, outcome, error: "Please retry this request", alias: "gateway", worktreePath: null, policy: "ask", session: activeSession }; },
@@ -396,9 +549,8 @@ describe("Repositories panel", () => {
     slot.lifecycle.unmount();
   });
   it("groups unenrolled projects separately and warns that picking one joins the workspace", async () => {
-    const app = await loadPluginApp(() => import("../app"));
     const newcomerOption = { projectId: "proj_reporting", alias: "reporting", projectName: "reporting-service", sourcePath: "/repos/reporting", member: false };
-    const slot = renderSlot(app.threadPanelActions[0]!, { threadId: "thr_auth", params: null }, {
+    const slot = renderSlot(await repositoriesTab(), repositoryTabProps, {
       rpc: {
         dashboard: () => ({ workspaces: [workspace], sessions: [activeSession], projects: [project, gatewayProject] }),
         session_expansion_options: () => ({ session: activeSession, repositories: [expansionOption, newcomerOption] }),
@@ -416,11 +568,10 @@ describe("Repositories panel", () => {
   });
 
   it("adds a trusted eligible repository once and refreshes the displayed session", async () => {
-    const app = await loadPluginApp(() => import("../app"));
     const additions: Array<{ threadId: string; projectId: string; requestKey: string }> = [];
     let dashboardCalls = 0;
     const addedSession = { ...activeSession, repositories: [...activeSession.repositories, { projectId: "proj_gateway", alias: "gateway", branch: "workspace/gateway", worktreePath: "/worktrees/gateway" }] };
-    const slot = renderSlot(app.threadPanelActions[0]!, { threadId: "thr_auth", params: null }, {
+    const slot = renderSlot(await repositoriesTab(), repositoryTabProps, {
       rpc: {
         dashboard: () => ({ workspaces: [workspace], sessions: [dashboardCalls++ < 1 ? activeSession : addedSession], projects: [project, gatewayProject] }),
         session_expansion_options: () => ({ session: activeSession, repositories: [expansionOption] }),
@@ -445,10 +596,9 @@ describe("Repositories panel", () => {
   });
 
   it("keeps its request key for a retry and disables duplicate submissions while pending", async () => {
-    const app = await loadPluginApp(() => import("../app"));
     const additions: Array<{ threadId: string; projectId: string; requestKey: string }> = [];
     let attempt = 0;
-    const slot = renderSlot(app.threadPanelActions[0]!, { threadId: "thr_auth", params: null }, {
+    const slot = renderSlot(await repositoriesTab(), repositoryTabProps, {
       rpc: {
         dashboard: () => ({ workspaces: [workspace], sessions: [activeSession], projects: [project, gatewayProject] }),
         session_expansion_options: () => ({ session: activeSession, repositories: [expansionOption] }),
@@ -476,9 +626,8 @@ describe("Repositories panel", () => {
   });
 
   it("reloads eligible repositories after workspace changes and explains exhausted options", async () => {
-    const app = await loadPluginApp(() => import("../app"));
     let optionCalls = 0;
-    const slot = renderSlot(app.threadPanelActions[0]!, { threadId: "thr_auth", params: null }, {
+    const slot = renderSlot(await repositoriesTab(), repositoryTabProps, {
       rpc: {
         dashboard: () => ({ workspaces: [workspace], sessions: [activeSession], projects: [project, gatewayProject] }),
         session_expansion_options: () => ({ session: activeSession, repositories: optionCalls++ === 0 ? [expansionOption] : [] }),
@@ -493,11 +642,10 @@ describe("Repositories panel", () => {
   });
 
   it.each(["resolve", "reject"])("ignores a stale mount options %s after a newer realtime refresh", async (outcome) => {
-    const app = await loadPluginApp(() => import("../app"));
     const mount = deferred<{ session: typeof activeSession; repositories: typeof expansionOption[] }>();
     const realtime = deferred<{ session: typeof activeSession; repositories: typeof expansionOption[] }>();
     let calls = 0;
-    const slot = renderSlot(app.threadPanelActions[0]!, { threadId: "thr_auth", params: null }, {
+    const slot = renderSlot(await repositoriesTab(), repositoryTabProps, {
       rpc: {
         dashboard: () => ({ workspaces: [workspace], sessions: [activeSession], projects: [project, gatewayProject] }),
         session_expansion_options: () => calls++ === 0 ? mount.promise : realtime.promise,
@@ -519,13 +667,12 @@ describe("Repositories panel", () => {
   });
 
   it("keeps only the latest thread's overlapping option response", async () => {
-    const app = await loadPluginApp(() => import("../app"));
-    const panel = app.threadPanelActions[0]!;
+    const panel = await repositoriesTab();
     const first = deferred<{ session: typeof activeSession; repositories: typeof expansionOption[] }>();
     const secondSession = { ...activeSession, id: "session_billing", threadId: "thr_billing" };
     const second = deferred<{ session: typeof secondSession; repositories: typeof billingOption[] }>();
     const calls: string[] = [];
-    const slot = renderSlot(panel, { threadId: "thr_auth", params: null }, {
+    const slot = renderSlot(panel, repositoryTabProps, {
       rpc: {
         dashboard: () => ({ workspaces: [workspace], sessions: [activeSession, secondSession], projects: [project, gatewayProject] }),
         session_expansion_options: (input: unknown) => {
@@ -538,7 +685,7 @@ describe("Repositories panel", () => {
 
     await expect.poll(() => calls).toEqual(["thr_auth"]);
     const Panel = panel.component;
-    slot.lifecycle.rerender(<Panel threadId="thr_billing" params={null} />);
+    slot.lifecycle.rerender(<Panel {...repositoryTabProps} threadId="thr_billing" />);
     await expect.poll(() => calls).toEqual(["thr_auth", "thr_billing"]);
     await act(async () => { second.resolve({ session: secondSession, repositories: [billingOption] }); await second.promise; });
     fireEvent.click(await slot.findByRole("button", { name: "Add repository" }));
@@ -549,9 +696,8 @@ describe("Repositories panel", () => {
   });
 
   it("closes an open form when realtime removes its selected option", async () => {
-    const app = await loadPluginApp(() => import("../app"));
     let repositories = [expansionOption, billingOption];
-    const slot = renderSlot(app.threadPanelActions[0]!, { threadId: "thr_auth", params: null }, {
+    const slot = renderSlot(await repositoriesTab(), repositoryTabProps, {
       rpc: {
         dashboard: () => ({ workspaces: [workspace], sessions: [activeSession], projects: [project, gatewayProject] }),
         session_expansion_options: () => ({ session: activeSession, repositories }),
@@ -568,10 +714,9 @@ describe("Repositories panel", () => {
   });
 
   it("closes and disables manual addition when latest options report an inactive session", async () => {
-    const app = await loadPluginApp(() => import("../app"));
     const inactiveSession = { ...activeSession, state: "archived" as const };
     let latestSession: typeof activeSession | typeof inactiveSession = activeSession;
-    const slot = renderSlot(app.threadPanelActions[0]!, { threadId: "thr_auth", params: null }, {
+    const slot = renderSlot(await repositoriesTab(), repositoryTabProps, {
       rpc: {
         dashboard: () => ({ workspaces: [workspace], sessions: [activeSession], projects: [project, gatewayProject] }),
         session_expansion_options: () => ({ session: latestSession, repositories: [expansionOption] }),

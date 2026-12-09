@@ -6,6 +6,8 @@ import { hostContract } from "./src/host-contract";
 import { SessionExpansionService, type ExpansionResult } from "./src/session-expansion";
 import { WORKSPACE_MIGRATIONS, WorkspaceStore } from "./src/store";
 import { ensureWorkspaceProject, renameStoredWorkspaceProject, type ProjectRecord } from "./src/workspace-project";
+import { DEFAULT_WORKSPACES_DIRECTORY, workspaceDirectorySchema, writeWorkspaceDefinition } from "./src/workspace-storage";
+import { SIDEBAR_TAG, sidebarContract } from "./src/sidebar-contract";
 
 const repositorySchema = z.object({ projectId: z.string(), alias: z.string(), ordinal: z.number().int() });
 const workspaceSchema = z.object({
@@ -47,6 +49,7 @@ const expansionResultSchema = z.object({
 }).strict();
 
 export const rpcContract = defineRpcContract({
+  ...sidebarContract,
   dashboard: { input: z.null(), output: z.object({ workspaces: z.array(workspaceSchema), sessions: z.array(sessionSchema), projects: z.array(projectSchema) }) },
   workspace_create: { input: workspaceDraftSchema, output: workspaceSchema },
   workspace_update: { input: z.object({ id: z.string(), expectedRevision: z.number().int(), draft: workspaceDraftSchema }), output: workspaceSchema },
@@ -106,11 +109,26 @@ function deriveSessionName(prompt: string): string {
 }
 
 export default async function plugin(bb: BbPluginApi) {
+  const settings = bb.settings.define({
+    workspacesDirectory: {
+      type: "string", label: "Workspaces directory", default: DEFAULT_WORKSPACES_DIRECTORY,
+      description: "Root for new workspaces. Use an absolute path or ~/… on the BB machines. Existing workspaces are not moved.",
+      experimental_schema: workspaceDirectorySchema,
+    },
+  });
+  const configuredDirectory = async () => workspaceDirectorySchema.parse((await settings.get()).workspacesDirectory);
   const database = bb.storage.database();
   bb.storage.migrate(database, WORKSPACE_MIGRATIONS);
-  const store = new WorkspaceStore(database);
+  const store = new WorkspaceStore(database, (workspace, directory) => writeWorkspaceDefinition(workspace, directory, bb.server.experimental_dataDir));
+  const locationForSession = (id: string) => {
+    const location = store.sessionLocation(id);
+    return location ? { location } : {};
+  };
   const host = bb.hosts.experimental_client({ contract: hostContract });
-  const changed = () => bb.realtime.publish(WORKSPACES_CHANGED, { at: Date.now() });
+  const changed = () => {
+    bb.rpc.experimental_invalidate([SIDEBAR_TAG]);
+    bb.realtime.publish(WORKSPACES_CHANGED, { at: Date.now() });
+  };
 
   function toProjectRecord(project: Awaited<ReturnType<typeof bb.sdk.projects.create>>): ProjectRecord {
     return {
@@ -186,8 +204,8 @@ export default async function plugin(bb: BbPluginApi) {
       if (response.outcome === "cancelled") return { action: "cancel" };
       return expansionApprovalResponseSchema.parse(response.value);
     },
-    addRepository: (input, hostId) => host.call("add_repository", input, { hostId }),
-    readSession: (sessionId, hostId) => host.call("read_session", { sessionId }, { hostId }),
+    addRepository: (input, hostId) => host.call("add_repository", { ...input, ...locationForSession(input.sessionId) }, { hostId }),
+    readSession: (sessionId, hostId) => host.call("read_session", { sessionId, ...locationForSession(sessionId) }, { hostId }),
     publishChanged: async () => { changed(); },
     reportError: ({ operation, sessionId, error }) => {
       const context = JSON.stringify({ operation, sessionId: sessionId.slice(0, 200), error: error.slice(0, 1_000) });
@@ -260,7 +278,7 @@ export default async function plugin(bb: BbPluginApi) {
       && store.listSessions().some((session) => session.state === "preparing" && session.threadId === null
         && session.ownerProjectId === context.project.id && session.hostId === context.host.id
         && session.rootPath !== null && session.rootPath === context.environment.path);
-    if (context.origin.pluginId !== "workspaces" || context.origin.kind !== null || (!storedSession && !bootstrap)) {
+    if (context.origin.pluginId !== bb.pluginId || context.origin.kind !== null || (!storedSession && !bootstrap)) {
       return { tools: [], skills: [] };
     }
     return {
@@ -271,13 +289,14 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   bb.rpc.register(rpcContract, {
+    sidebar: () => store.sidebar(),
     dashboard: async () => {
       const errors = await reconcileActiveSessionsForListing();
       return { workspaces: store.list(true), sessions: sessionsWithReconciliationErrors(errors), projects: await projects() };
     },
     workspace_create: async (draft) => {
       await assertWorkspaceMembership(draft);
-      const workspace = store.create(draft); changed(); return workspace;
+      const workspace = store.create(draft, await configuredDirectory()); changed(); return workspace;
     },
     workspace_update: async ({ id, expectedRevision, draft }) => { await assertWorkspaceMembership(draft); const workspace = store.update(id, expectedRevision, draft); changed(); return workspace; },
     workspace_set_pinned: async ({ id, expectedRevision, pinned }) => { const workspace = store.setPinned(id, expectedRevision, pinned); changed(); return workspace; },
@@ -309,6 +328,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (selected.some((repository) => repository.projectId === workspaceOwnerProjectId)) {
         throw new Error("The synthetic Workspaces project cannot be selected as a repository");
       }
+      if (!store.workspaceDirectory(workspaceId)) store.bindWorkspaceDirectory(workspaceId, await configuredDirectory());
       const sessionName = name ?? deriveSessionName(prompt);
       let session = store.createSessionSnapshot(workspaceId, expectedRevision, selected, requestKey, sessionName);
       session = store.updateSession(session.id, { state: "preparing", hostId, ownerProjectId: workspaceOwnerProjectId, error: null });
@@ -316,6 +336,7 @@ export default async function plugin(bb: BbPluginApi) {
       try {
         const prepared = await host.call("prepare_session", {
           sessionId: session.id, workspaceName: workspace.name, instructions: workspace.instructions,
+          ...locationForSession(session.id),
           repositories: resolved.map(({ projectId, alias, sourcePath, baseRef }) => ({ projectId, alias, sourcePath, baseRef })),
         }, { hostId });
         session = store.setSessionRepositories(session.id, prepared.repositories.map((repository) => ({
@@ -369,7 +390,7 @@ export default async function plugin(bb: BbPluginApi) {
           worktreePath: repository.worktreePath,
         };
       });
-      await host.call("cleanup_session", { sessionId: session.id, repositories }, { hostId: session.hostId });
+      await host.call("cleanup_session", { sessionId: session.id, repositories, ...locationForSession(session.id) }, { hostId: session.hostId });
       const cleaned = store.updateSession(id, { state: "cleaned", rootPath: null, error: null });
       changed(); return cleaned;
     },

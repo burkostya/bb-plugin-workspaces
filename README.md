@@ -6,11 +6,33 @@ BB Workspaces groups existing BB projects and launches one agent thread across a
 
 The plugin follows a simple model:
 
-- A **workspace** is a reusable, many-to-many grouping of BB projects. It does not modify or replace those projects.
+- A **workspace** is a reusable, many-to-many grouping of BB projects. It has a data folder, but is not itself a BB project or a checkout and does not modify the projects it groups.
 - A **session** keeps its initial selection as immutable historical context, while its active repository scope can expand append-only.
 - Every selected repository gets its own Git worktree under one session root.
 - New workspace threads are owned by the neutral `Workspace Hub` BB project; no real repository is primary. Thread titles use the workspace and session names, while BB's native icons provide the visual distinction. The thread's unmanaged working directory is the common session root.
 - Repository branches survive cleanup. Worktrees are removed only after the session is archived, every working tree is clean, and each checkout is still on its recorded session branch.
+
+## Workspace storage
+
+In **Settings → Installed plugins → Workspaces → Workspaces directory**, pick an absolute directory or a path starting with `~/`. The default is `~/bb-workspaces`. To configure it from the CLI:
+
+```bash
+bb plugin config workspaces set workspacesDirectory '~/bb-workspaces'
+```
+
+A workspace gets a stable `ws_…` directory when created. It is not renamed when the workspace's title changes. The directory holds `workspace.json` (a plugin-written copy of the definition, including instructions and membership), and session data under `sessions/session_…/`. Keep user files outside the individual session directories so session cleanup never touches them.
+
+The definition is written on the BB server. Worktrees are created on the machine that runs the session, under the same configured root there; `~/` is resolved separately on each machine. For work on the server machine, all these files are in one directory. BB retains its thread history and the plugin's lifecycle index in its own storage; `workspace.json` is not an import or a standalone backup.
+
+Changing the setting affects new workspaces only. Removing a workspace from the list does not remove its data folder. Pre-existing sessions using the older layout remain there; the next new session of an old workspace binds it to the configured directory.
+
+## Sidebar
+
+**Workspaces** is a separate BB navigation destination with its own **workspace → project → threads** sidebar. Pin it from the rail's **More → Customize navigation** if it is hidden. **Home** still shows BB's own thread list; choose chronological organization there for a flat list. Selecting an existing thread opens BB's own chat with the workspace tree still in the sidebar. Returning to **Workspaces** reopens the last thread selected there in this tab; the header gear opens management instead. Use **Open full thread** above the chat to switch to the standard BB thread page with its full set of panels.
+
+Projects in multiple workspaces display the same BB threads in each. Personal and unassigned projects remain under **Without a workspace**. Threads launched as multi-repository sessions appear in **Multi-repo sessions** inside their workspace. The `+` in the Workspaces header creates a workspace. Click a workspace name to open its overview or its gear to edit settings; the header gear returns to the Workspaces management page. On desktop, hover or keyboard-focus a row to see its actions. On touch, branch actions are shown directly. The project `+` opens BB's new-thread composer beside the tree with that project selected; sending the first message opens the resulting chat in Workspaces. The tree uses [BB's thread row as its base](components/sidebar/README.md) and follows Home's provider-icon, metadata, and quick-action preferences. Use **… → Customize actions** on a thread to choose up to three quick actions.
+
+Within each project or **Multi-repo sessions** group, visible child threads appear beneath their parent, even if they use different environments. If the parent is filtered out or belongs to a different group, its child stays at the top level of its own group.
 
 ## Use it
 
@@ -21,15 +43,19 @@ Open **Workspaces** in BB's navigation, create a workspace, and select the exist
 1. Choose the repositories needed for this task. The first task selects all workspace repositories; later tasks remember the user's last subset. This is the session's initial selection and remains historical context even if the active scope later expands.
 2. Optionally enter a session name, then enter the task prompt and select **Start thread**. Without an explicit name, the first non-empty prompt line becomes the session name. Session history shows the name, status, creation time, repository count, and aliases; **Rename** also updates the BB thread title when that thread still exists.
 
-All selected projects must have a source on the same BB host. The new thread starts at a root shaped like:
+All selected projects must have a source on the same BB host. On the server machine the layout is:
 
 ```text
-session root/
-  AGENTS.md
-  session.json
-  repos/
-    identity-service/
-    api-gateway/
+<Workspaces directory>/
+  ws_…/
+    workspace.json
+    sessions/
+      session_…/      # thread working directory
+        AGENTS.md
+        session.json
+        repos/
+          identity-service/
+          api-gateway/
 ```
 
 ![The Repositories panel in a running session](docs/images/session-repositories.png)

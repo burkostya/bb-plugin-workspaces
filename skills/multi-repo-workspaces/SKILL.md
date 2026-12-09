@@ -5,7 +5,7 @@ description: Work safely inside a BB Workspaces multi-repository session. Use wh
 
 # Multi-repository workspace sessions
 
-A Workspaces session has one common root and an isolated Git worktree for each selected repository.
+A Workspaces session has one common root and an isolated Git worktree for each selected repository. The **Workspaces directory** plugin setting (`bb plugin config workspaces set workspacesDirectory '~/bb-workspaces'`) controls where new workspaces are stored. Each workspace gets a stable `ws_…` folder with its definition and `sessions/session_…/` data. Choices are resolved on the BB server and the execution machine; existing workspace locations do not change when the setting changes. Do not edit the generated `workspace.json` directly.
 
 ## Discover the session
 
