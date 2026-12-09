@@ -6,7 +6,7 @@ BB Workspaces groups existing BB projects and launches one agent thread across a
 
 The plugin follows a simple model:
 
-- A **workspace** is a reusable, many-to-many grouping of BB projects. It has a data folder, but is not itself a BB project or a checkout and does not modify the projects it groups.
+- A **workspace** is a reusable, many-to-many grouping of BB projects. It has a data folder, but is not itself a BB project or a checkout and does not modify the projects it groups. Each workspace can carry its own icon, chosen from the full Hugeicons free catalog in the workspace settings dialog; workspaces without a chosen icon use the default `Layers` glyph.
 - A **session** keeps its initial selection as immutable historical context, while its active repository scope can expand append-only.
 - Every selected repository gets its own Git worktree under one session root.
 - New workspace threads are owned by the neutral `Workspace Hub` BB project; no real repository is primary. Thread titles use the workspace and session names, while BB's native icons provide the visual distinction. The thread's unmanaged working directory is the common session root.
@@ -38,7 +38,7 @@ Within each project or **Multi-repo sessions** group, visible child threads appe
 
 ![Creating a workspace and picking its repositories](docs/images/repository-picker.png)
 
-Open **Workspaces** in BB's navigation, create a workspace, and select the existing BB projects that belong together. The picker searches hundreds of projects by name or path, filters to selected projects, and supports selecting or clearing visible results while enforcing the 100-repository workspace limit. The workspace navigator searches names, descriptions, and repository aliases; filters active, pinned, and archived workspaces; and progressively renders 50 results at a time. To start a task:
+Open **Workspaces** in BB's navigation, create a workspace, and select the existing BB projects that belong together. The workspace settings dialog also offers an icon picker: **Choose icon** searches the whole Hugeicons free catalog by name, and **Reset to default** returns the workspace to the `Layers` glyph. The chosen icon appears in the sidebar, the workspace navigator, the workspace header, and session rows. The picker searches hundreds of projects by name or path, filters to selected projects, and supports selecting or clearing visible results while enforcing the 100-repository workspace limit. The workspace navigator searches names, descriptions, and repository aliases; filters active, pinned, and archived workspaces; and progressively renders 50 results at a time. To start a task:
 
 1. Choose the repositories needed for this task. The first task selects all workspace repositories; later tasks remember the user's last subset. This is the session's initial selection and remains historical context even if the active scope later expands.
 2. Optionally enter a session name, then enter the task prompt and select **Start thread**. Without an explicit name, the first non-empty prompt line becomes the session name. Session history shows the name, status, creation time, repository count, and aliases; **Rename** also updates the BB thread title when that thread still exists.

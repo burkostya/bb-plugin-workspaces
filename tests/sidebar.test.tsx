@@ -31,8 +31,8 @@ const sidebarThreads = [thread("thr_shared", "proj_shared", "Update API"), threa
   thread("thr_old", "proj_shared", "Archived task", { isArchived: true, archivedAt: 2 }),
   thread("thr_internal", "proj_shared", "Internal helper", { isHidden: true })];
 const membership: WorkspaceSidebarData = {
-  workspaces: [{ id: "ws_a", name: "Product", projectIds: ["proj_shared", "proj_app"] },
-    { id: "ws_b", name: "Platform", projectIds: ["proj_shared"] }],
+  workspaces: [{ id: "ws_a", name: "Product", icon: "Cloud", projectIds: ["proj_shared", "proj_app"] },
+    { id: "ws_b", name: "Platform", icon: "", projectIds: ["proj_shared"] }],
   sessions: [{ threadId: "thr_session", workspaceId: "ws_a" }], hubProjectId: "proj_hub",
 };
 

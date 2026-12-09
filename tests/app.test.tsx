@@ -22,6 +22,7 @@ const gatewayProject = {
 const workspace = {
   id: "ws_auth",
   name: "Authentication",
+  icon: "",
   description: "",
   instructions: "",
   revision: 1,
@@ -297,6 +298,7 @@ describe("Workspaces page", () => {
     await expect.poll(() => calls.length).toBe(1);
     expect(calls[0]).toEqual({
       name: "Authentication",
+      icon: "",
       description: "",
       instructions: "",
       repositories: [{ projectId: "proj_auth", alias: "identity-service" }],
@@ -331,6 +333,33 @@ describe("Workspaces page", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Create workspace" }));
     expect((await dialog.findByRole("alert")).textContent).toContain("Could not bind workspace directory");
     expect(name.value).toBe("Authentication");
+    slot.lifecycle.unmount();
+  });
+
+  it("picks a workspace icon from the catalog and saves it", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const calls: unknown[] = [];
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "" }, {
+      rpc: {
+        dashboard: () => ({ workspaces: [], sessions: [], projects: [project] }),
+        workspace_create: (input: unknown) => {
+          calls.push(input);
+          return { id: "ws_auth", revision: 1 };
+        },
+      },
+    });
+
+    fireEvent.click(await slot.findByRole("button", { name: /new workspace/i }));
+    fireEvent.change(slot.getByLabelText("Workspace name"), { target: { value: "Authentication" } });
+    fireEvent.click(slot.getByRole("checkbox", { name: /identity-service/i }));
+    fireEvent.click(slot.getByRole("button", { name: /choose icon/i }));
+    fireEvent.change(await slot.findByLabelText("Search icons"), { target: { value: "Cloud" } });
+    fireEvent.click(await slot.findByRole("option", { name: "Cloud" }));
+    expect(slot.getByText("Cloud", { exact: true })).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: /create workspace/i }));
+
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls[0]).toMatchObject({ name: "Authentication", icon: "Cloud" });
     slot.lifecycle.unmount();
   });
 

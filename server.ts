@@ -11,7 +11,7 @@ import { SIDEBAR_TAG, sidebarContract } from "./src/sidebar-contract";
 
 const repositorySchema = z.object({ projectId: z.string(), alias: z.string(), ordinal: z.number().int() });
 const workspaceSchema = z.object({
-  id: z.string(), name: z.string(), description: z.string(), instructions: z.string(),
+  id: z.string(), name: z.string(), icon: z.string(), description: z.string(), instructions: z.string(),
   revision: z.number().int(), pinned: z.boolean(), archivedAt: z.number().nullable(),
   createdAt: z.number(), updatedAt: z.number(), repositories: z.array(repositorySchema),
 });

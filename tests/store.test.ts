@@ -10,6 +10,56 @@ const createStore = (): { db: Database.Database; store: WorkspaceStore } => {
 };
 
 describe("WorkspaceStore", () => {
+  it("defaults the workspace icon to empty and round-trips a chosen icon", () => {
+    const { store } = createStore();
+    const created = store.create({ name: "Platform", description: "", instructions: "", repositories: [{ projectId: "a", alias: "api" }] });
+    expect(created.icon).toBe("");
+    const updated = store.update(created.id, created.revision, { name: "Platform", icon: "Cloud", description: "", instructions: "", repositories: [{ projectId: "a", alias: "api" }] });
+    expect(updated.icon).toBe("Cloud");
+    expect(store.get(created.id).icon).toBe("Cloud");
+    const reset = store.update(created.id, updated.revision, { name: "Platform", icon: "", description: "", instructions: "", repositories: [{ projectId: "a", alias: "api" }] });
+    expect(reset.icon).toBe("");
+  });
+
+  it("rejects workspace icon names outside the Hugeicons naming contract", () => {
+    const { store } = createStore();
+    const draft = { name: "Platform", description: "", instructions: "", repositories: [{ projectId: "a", alias: "api" }] };
+    expect(() => store.create({ ...draft, icon: "not valid" })).toThrow(/Invalid workspace icon name/);
+    expect(() => store.create({ ...draft, icon: "<script>" })).toThrow(/Invalid workspace icon name/);
+    expect(store.create({ ...draft, icon: "FolderGitTwo" }).icon).toBe("FolderGitTwo");
+  });
+
+  it("upgrades a pre-icon workspaces table without losing existing rows", () => {
+    const db = new Database(":memory:");
+    db.exec(`
+      CREATE TABLE workspaces (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        instructions TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        archived_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE workspace_repositories (
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL,
+        alias TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        PRIMARY KEY (workspace_id, project_id),
+        UNIQUE (workspace_id, alias)
+      );
+    `);
+    db.prepare("INSERT INTO workspaces (id, name, description, instructions, revision, pinned, archived_at, created_at, updated_at) VALUES ('ws_legacy', 'Legacy', '', '', 1, 0, NULL, 1, 1)").run();
+    WORKSPACE_MIGRATIONS.forEach((migration) => db.exec(migration));
+    const store = new WorkspaceStore(db);
+    expect(store.get("ws_legacy").icon).toBe("");
+    const updated = store.update("ws_legacy", 1, { name: "Legacy", icon: "Rocket", description: "", instructions: "", repositories: [{ projectId: "a", alias: "api" }] });
+    expect(updated.icon).toBe("Rocket");
+  });
+
   it("enrolls a new repository, bumps the revision, and stays idempotent", () => {
     const { store } = createStore();
     const workspace = store.create({ name: "Platform", description: "", instructions: "", repositories: [{ projectId: "a", alias: "api" }] });

@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-workspaces",
-  "version": "0.3.2-local.9",
+  "version": "0.4.0",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -26,6 +26,8 @@
     "build": "bb plugin build"
   },
   "dependencies": {
+    "@hugeicons/core-free-icons": "^4.3.2",
+    "@hugeicons/react": "^1.1.6",
     "zod": "^4.3.6"
   },
   "devDependencies": {

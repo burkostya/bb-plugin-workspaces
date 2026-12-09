@@ -10,6 +10,7 @@ import {
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "./ui/icon";
+import { WorkspaceGlyph } from "./ui/workspace-icon-picker";
 import { Button } from "./ui/button";
 import { COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS, COARSE_POINTER_ROW_ACTION_SIZE_CLASS, COARSE_POINTER_ROW_HEIGHT_CLASS } from "./ui/coarse-pointer-sizing";
 import { LIST_HOVER_TRANSITION } from "./ui/motion";
@@ -40,18 +41,19 @@ const activeLifecycles = ["active"] as const;
 const allLifecycles = ["active", "archived"] as const;
 const iconButton = "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring";
 
-function BranchRow({ name, expanded, toggle, icon, overview, active, busy, primaryAction }: {
+function BranchRow({ name, expanded, toggle, icon, glyph, overview, active, busy, primaryAction }: {
   name: string;
   expanded: boolean;
   toggle: () => void;
   icon: string;
+  glyph?: ReactNode;
   overview?: { href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void };
   active?: boolean;
   busy?: boolean;
   primaryAction?: ReactNode;
 }) {
   const chevron = <Icon name={expanded ? "ChevronDown" : "ChevronRight"} aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />;
-  const label = <><Icon name={icon} aria-hidden="true" className={cn(COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS, "text-muted-foreground")} />
+  const label = <>{glyph ?? <Icon name={icon} aria-hidden="true" className={cn(COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS, "text-muted-foreground")} />}
     <span className="min-w-0 truncate">{name}</span></>;
   const labelClass = "flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-md text-left outline-none";
   return <div className={cn(SIDEBAR_HOVER_ACTIONS_ROW_CLASS, SIDEBAR_ROW_BASE_CLASS, LIST_HOVER_TRANSITION, COARSE_POINTER_ROW_HEIGHT_CLASS,
@@ -183,7 +185,7 @@ export function WorkspaceSidebar({ subPath }: PluginNavPanelProps) {
       const synthetic = workspace.id === "unassigned";
       const overview = workspaceSubPath(workspace.id);
       return <section key={workspace.id} aria-label={workspace.name}>
-        <BranchRow name={workspace.name} icon="Layers" expanded={workspaceOpen} toggle={() => toggle(workspaceKey)} active={selectedWorkspaceId === workspace.id}
+        <BranchRow name={workspace.name} icon="Layers" glyph={synthetic ? undefined : <WorkspaceGlyph name={workspace.icon} className={cn(COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS, "shrink-0 text-muted-foreground")} />} expanded={workspaceOpen} toggle={() => toggle(workspaceKey)} active={selectedWorkspaceId === workspace.id}
           overview={synthetic ? undefined : {
             href: workspacePanelHref(overview),
             onClick: (event) => {

@@ -12,6 +12,11 @@ export const baseRefSchema = z.union([
   z.string().trim().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/, "Invalid base ref"),
 ]);
 
+/** Hugeicons free-catalog display names (PascalCase) or empty for the plugin default. */
+export const WORKSPACE_ICON_NAME_REGEX = /^[A-Z][A-Za-z0-9]{0,63}$/;
+export const workspaceIconSchema = z.string().trim().max(64).default("")
+  .refine((value) => value === "" || WORKSPACE_ICON_NAME_REGEX.test(value), "Invalid workspace icon name");
+
 export const repositoryDraftSchema = z.object({
   projectId: z.string().trim().min(1),
   alias: z.string().trim().regex(/^[a-z][a-z0-9-]{0,47}$/, "Invalid repository alias"),
@@ -19,6 +24,7 @@ export const repositoryDraftSchema = z.object({
 
 export const workspaceDraftSchema = z.object({
   name: z.string().trim().min(1).max(80),
+  icon: workspaceIconSchema,
   description: z.string().trim().max(2_000),
   instructions: z.string().max(16_000),
   repositories: z.array(repositoryDraftSchema).min(1).max(MAX_WORKSPACE_REPOSITORIES),
@@ -56,8 +62,9 @@ export function uniqueAlias(projectName: string, taken: ReadonlySet<string>): st
   return alias;
 }
 
-export type RepositoryDraft = z.infer<typeof repositoryDraftSchema>;
-export type WorkspaceDraft = z.infer<typeof workspaceDraftSchema>;
+export type RepositoryDraft = z.input<typeof repositoryDraftSchema>;
+/** Drafts arrive from callers without optional fields filled in; parsing applies defaults. */
+export type WorkspaceDraft = z.input<typeof workspaceDraftSchema>;
 
 export const expansionApprovalPayloadSchema = z.object({
   sessionId: z.string(),
@@ -76,8 +83,9 @@ export type ExpansionApprovalResponse = z.infer<typeof expansionApprovalResponse
 
 export type WorkspaceRepository = RepositoryDraft & { ordinal: number };
 
-export type Workspace = WorkspaceDraft & {
+export type Workspace = Omit<WorkspaceDraft, "icon"> & {
   id: string;
+  icon: string;
   revision: number;
   pinned: boolean;
   archivedAt: number | null;

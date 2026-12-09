@@ -117,7 +117,7 @@ describe("Workspaces plugin server", () => {
     const before = harness.inspection.experimental_hostRpcCalls.length;
     setReadFailure(true);
     expect(await harness.behavior.callRpc("sidebar", null)).toEqual({
-      workspaces: [{ id: workspace.id, name: workspace.name, projectIds: ["proj_auth", "proj_gateway"] }],
+      workspaces: [{ id: workspace.id, name: workspace.name, icon: "", projectIds: ["proj_auth", "proj_gateway"] }],
       sessions: [{ threadId: session.threadId, workspaceId: workspace.id }], hubProjectId: "proj_workspaces",
     });
     await harness.behavior.callRpc("workspace_set_archived", { id: workspace.id, expectedRevision: workspace.revision, archived: true });

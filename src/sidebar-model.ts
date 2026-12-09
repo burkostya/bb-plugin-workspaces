@@ -16,6 +16,7 @@ export type SidebarProjectGroup = {
 export type SidebarWorkspaceGroup = {
   id: string;
   name: string;
+  icon: string;
   projects: SidebarProjectGroup[];
 };
 
@@ -103,7 +104,7 @@ export function groupSidebar(
     };
   }
 
-  const groups = workspaces.map(({ id, name, projectIds }) => {
+  const groups = workspaces.map(({ id, name, icon, projectIds }) => {
     const projectGroups = projectIds.flatMap((projectId) => {
       if (!projectsById.has(projectId) && !threadsByProject.has(projectId)) return [];
       members.add(projectId);
@@ -111,11 +112,11 @@ export function groupSidebar(
     });
     const sessions = threadsByWorkspaceSession.get(id);
     if (sessions?.length) projectGroups.push({ id: "sessions", name: "Multi-repo sessions", threadTree: buildThreadTree(sessions) });
-    return { id, name, projects: projectGroups };
+    return { id, name, icon, projects: projectGroups };
   });
   const remaining = [...new Set([...projectsById.keys(), ...threadsByProject.keys()])]
     .filter((id) => !members.has(id) && (id !== data?.hubProjectId || threadsByProject.has(id)))
     .map(projectGroup);
-  if (remaining.length) groups.push({ id: "unassigned", name: "Without a workspace", projects: remaining });
+  if (remaining.length) groups.push({ id: "unassigned", name: "Without a workspace", icon: "", projects: remaining });
   return groups;
 }
