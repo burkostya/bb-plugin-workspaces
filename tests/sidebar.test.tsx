@@ -254,6 +254,38 @@ describe("Workspace sidebar", () => {
     view.lifecycle.unmount();
   });
 
+  it("collapses a parent thread's children from the row chevron and restores them", async () => {
+    const child = thread("thr_child", "proj_shared", "Child", { parentThreadId: "thr_shared", updatedAt: 3 });
+    const view = await renderSidebar(() => membership, {
+      sidebarThreads: { status: "ready", projects: sidebarProjects, threads: [...sidebarThreads, child] },
+    });
+    const product = within(await view.findByRole("region", { name: "Product" }));
+    const platform = within(view.getByRole("region", { name: "Platform" }));
+    const repo = within(product.getByRole("region", { name: "Shared API" }));
+    const title = repo.getByRole("link", { name: "Open Update API" }).parentElement!.querySelector(".bb-thread-title")!;
+    const chevron = repo.getByRole("button", { name: "Collapse Update API threads" });
+    // The toggle chevron trails the thread title, like the built-in Threads sidebar.
+    expect(chevron.previousElementSibling).toBe(title);
+    fireEvent.click(chevron);
+    expect(repo.queryByRole("link", { name: "Open Child" })).toBeNull();
+    // The same thread collapses in every workspace where it appears.
+    expect(platform.queryByRole("link", { name: "Open Child" })).toBeNull();
+    const expand = repo.getByRole("button", { name: "Expand Update API threads" });
+    fireEvent.click(expand);
+    expect(repo.getByRole("link", { name: "Open Child" })).toBeTruthy();
+    expect(platform.getByRole("link", { name: "Open Child" })).toBeTruthy();
+    view.lifecycle.unmount();
+  });
+
+  it("places the workspace collapse chevron after the workspace name", async () => {
+    const view = await renderSidebar();
+    const product = within(await view.findByRole("region", { name: "Product" }));
+    const name = product.getByRole("link", { name: "Product" });
+    const chevron = product.getByRole("button", { name: "Collapse Product" });
+    expect(chevron.previousElementSibling).toBe(name);
+    view.lifecycle.unmount();
+  });
+
   it("adds a separate Workspaces destination without replacing the Home thread list", async () => {
     const app = await loadPluginApp(() => import("../app"));
     const workspaces = app.navPanels.find(({ id }) => id === "workspaces");

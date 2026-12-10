@@ -52,7 +52,9 @@ function BranchRow({ name, expanded, toggle, icon, glyph, overview, active, busy
   busy?: boolean;
   primaryAction?: ReactNode;
 }) {
-  const chevron = <Icon name={expanded ? "ChevronDown" : "ChevronRight"} aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />;
+  // Chevron trails the label like the built-in BB sidebar sections (SidebarSectionRow).
+  const chevron = <Icon name="ChevronRight" aria-hidden="true"
+    className={cn("size-3 shrink-0 text-muted-foreground transition-transform duration-150", expanded && "rotate-90")} />;
   const label = <>{glyph ?? <Icon name={icon} aria-hidden="true" className={cn(COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS, "text-muted-foreground")} />}
     <span className="min-w-0 truncate">{name}</span></>;
   const labelClass = "flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-md text-left outline-none";
@@ -60,13 +62,13 @@ function BranchRow({ name, expanded, toggle, icon, glyph, overview, active, busy
     active ? SIDEBAR_ROW_SELECTED_STATE_CLASS : [SIDEBAR_ROW_INTERACTIVE_STATE_CLASS, SIDEBAR_ROW_ACCENT_STATE_CLASS],
     "gap-0")}>
     {overview ? <>
+      <a {...overview} data-sidebar-rename-anchor="" aria-current={active ? "page" : undefined} className={labelClass}>{label}</a>
       <Button type="button" variant="ghost" size="icon" className={cn(SIDEBAR_CONTROL_BUTTON_CLASS, "[&_[data-icon-root]]:size-3")}
         aria-label={`${expanded ? "Collapse" : "Expand"} ${name}`} aria-expanded={expanded} onClick={toggle}>
         {chevron}
       </Button>
-      <a {...overview} data-sidebar-rename-anchor="" aria-current={active ? "page" : undefined} className={labelClass}>{label}</a>
     </> : <button type="button" data-sidebar-rename-anchor="" aria-expanded={expanded} onClick={toggle}
-      className={cn(labelClass, "pl-2")}>{chevron}{label}</button>}
+      className={cn(labelClass, "pl-2")}>{label}{chevron}</button>}
     {(primaryAction || busy) ? <span className="flex shrink-0 items-center justify-end">
       <span className={cn("relative shrink-0 [@media(hover:none)]:flex [@media(hover:none)]:w-auto [@media(hover:none)]:items-center", COARSE_POINTER_ROW_ACTION_SIZE_CLASS)}>
         {busy ? <span data-sidebar-project-busy="" role="status" aria-label={`${name} has working threads`} className={cn(primaryAction && SIDEBAR_HOVER_ACTIONS_FADE_CLASS,
@@ -151,10 +153,15 @@ export function WorkspaceSidebar({ subPath }: PluginNavPanelProps) {
     const shortcutTarget = !shortcutTargets.has(thread.id);
     shortcutTargets.add(thread.id);
     const hidden = hiddenChildren.get(thread.id);
+    // Threads can appear in multiple workspaces; collapsing one occurrence collapses the thread everywhere.
+    const hasChildren = children.length > 0;
+    const threadKey = `thread:${thread.id}`;
+    const isCollapsed = collapsed.has(threadKey);
     return <ThreadRow key={thread.id} thread={thread} hiddenThreads={hidden} hiddenChildrenHaveDraft={hidden?.some(({ id }) => draftThreadIds.has(id)) ?? false}
       provider={showProviderIcons ? providersById.get(thread.providerId) : undefined} showRowMetadata={showRowMetadata}
-      isActive={thread.id === activeThreadId} shortcutTarget={shortcutTarget} actionKeys={actionKeys} onCustomize={customize}>
-      {children.length > 0 ? <ul role="list" className="mt-0.5 ml-2 space-y-0.5 border-l border-border pl-1.5">{children.map(renderThread)}</ul> : null}
+      isActive={thread.id === activeThreadId} shortcutTarget={shortcutTarget} actionKeys={actionKeys} onCustomize={customize}
+      hasChildren={hasChildren} isCollapsed={isCollapsed} onToggleCollapsed={hasChildren ? () => toggle(threadKey) : undefined}>
+      {hasChildren && !isCollapsed ? <ul role="list" className="mt-0.5 ml-2 space-y-0.5 border-l border-border pl-1.5">{children.map(renderThread)}</ul> : null}
     </ThreadRow>;
   }
 

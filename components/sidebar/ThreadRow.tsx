@@ -33,6 +33,7 @@ import {
 import { cn } from "../../lib/utils";
 import { workspacePanelHref, workspaceThreadSubPath } from "../../src/workspace-routes";
 import { SidebarRowControls } from "./SidebarRowControls";
+import { SidebarChildToggleChevron } from "./SidebarChildToggleChevron";
 import { ThreadRowQuickActions } from "./ThreadRowQuickActions";
 import { ShortcutPill } from "./shortcut-pill";
 import { SplitPaneMiniMap } from "./split-pane-mini-map";
@@ -97,7 +98,7 @@ function renderThreadActionsTrigger(props: PluginThreadActionsTriggerProps) {
 
 export const ThreadRow = memo(function ThreadRow({
   thread, hiddenThreads = NO_HIDDEN_THREADS, hiddenChildrenHaveDraft, provider, showRowMetadata,
-  isActive, shortcutTarget, actionKeys, onCustomize, children,
+  isActive, shortcutTarget, actionKeys, onCustomize, hasChildren = false, isCollapsed = false, onToggleCollapsed, children,
 }: {
   thread: PluginSidebarThread;
   children?: ReactNode;
@@ -109,6 +110,9 @@ export const ThreadRow = memo(function ThreadRow({
   shortcutTarget: boolean;
   actionKeys: readonly string[];
   onCustomize: () => void;
+  hasChildren?: boolean;
+  isCollapsed?: boolean;
+  onToggleCollapsed?: () => void;
 }) {
   const navigate = useBbNavigate();
   const threadSubPath = workspaceThreadSubPath(thread.id);
@@ -212,6 +216,13 @@ export const ThreadRow = memo(function ThreadRow({
                 <TooltipContent side="top">{provider.displayName}</TooltipContent>
               </Tooltip> : null}
               <span className="bb-thread-title" title={labelTitle}><ThreadTitle threadId={thread.id} /></span>
+              {hasChildren && onToggleCollapsed ? <SidebarChildToggleChevron
+                isCollapsed={isCollapsed}
+                expandLabel={`Expand ${labelTitle} threads`}
+                collapseLabel={`Collapse ${labelTitle} threads`}
+                onToggle={onToggleCollapsed}
+                revealOnHover={!isCollapsed} />
+              : null}
             </span>
           </span>
           {showRowMetadata ? <span className={cn("mt-px flex min-w-0 basis-full", provider !== undefined && "pl-6")}>
