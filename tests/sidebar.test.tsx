@@ -166,7 +166,7 @@ describe("Workspace sidebar", () => {
     expect(view.getAllByRole("link", { name: "Open Update API" })).toHaveLength(1);
     expect(threadLink.hasAttribute("data-sidebar-thread-shortcut-target")).toBe(true);
     fireEvent.click(threadLink);
-    fireEvent.click(platform.getByRole("button", { name: "Shared API" }));
+    fireEvent.click(platform.getByRole("button", { name: "Collapse Shared API" }));
     expect(platform.queryByRole("link", { name: "Open Update API" })).toBeNull();
     const createThread = platform.getByRole("button", { name: "New thread in Shared API" });
     expect(createThread.closest(".bb-sidebar-hover-actions")?.getAttribute("data-sidebar-hover-actions-mobile")).toBe("always");
@@ -280,9 +280,10 @@ describe("Workspace sidebar", () => {
   it("places the workspace collapse chevron after the workspace name", async () => {
     const view = await renderSidebar();
     const product = within(await view.findByRole("region", { name: "Product" }));
-    const name = product.getByRole("link", { name: "Product" });
     const chevron = product.getByRole("button", { name: "Collapse Product" });
-    expect(chevron.previousElementSibling).toBe(name);
+    // The chevron trails the name text instead of sitting at the far row edge.
+    expect(chevron.previousElementSibling?.textContent).toBe("Product");
+    expect(chevron.parentElement?.contains(product.getByRole("link", { name: "Product" }))).toBe(false);
     view.lifecycle.unmount();
   });
 

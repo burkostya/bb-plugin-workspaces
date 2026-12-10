@@ -10,8 +10,8 @@ import {
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "./ui/icon";
+import { SidebarChildToggleChevron } from "./sidebar/SidebarChildToggleChevron";
 import { WorkspaceGlyph } from "./ui/workspace-icon-picker";
-import { Button } from "./ui/button";
 import { COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS, COARSE_POINTER_ROW_ACTION_SIZE_CLASS, COARSE_POINTER_ROW_HEIGHT_CLASS } from "./ui/coarse-pointer-sizing";
 import { LIST_HOVER_TRANSITION } from "./ui/motion";
 import { cn } from "../lib/utils";
@@ -52,23 +52,24 @@ function BranchRow({ name, expanded, toggle, icon, glyph, overview, active, busy
   busy?: boolean;
   primaryAction?: ReactNode;
 }) {
-  // Chevron trails the label like the built-in BB sidebar sections (SidebarSectionRow).
-  const chevron = <Icon name="ChevronRight" aria-hidden="true"
-    className={cn("size-3 shrink-0 text-muted-foreground transition-transform duration-150", expanded && "rotate-90")} />;
+  // Standard SidebarSectionRow layout: an overlay button handles row clicks, the visible label is
+  // inert, and the chevron trails the name with its own hover highlight.
   const label = <>{glyph ?? <Icon name={icon} aria-hidden="true" className={cn(COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS, "text-muted-foreground")} />}
     <span className="min-w-0 truncate">{name}</span></>;
-  const labelClass = "flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-md text-left outline-none";
+  const chevron = <SidebarChildToggleChevron isCollapsed={!expanded}
+    expandLabel={`Expand ${name}`} collapseLabel={`Collapse ${name}`} onToggle={toggle} />;
+  const overlayClass = "absolute inset-0 rounded-md outline-none ring-sidebar-ring focus-visible:ring-2";
   return <div className={cn(SIDEBAR_HOVER_ACTIONS_ROW_CLASS, SIDEBAR_ROW_BASE_CLASS, LIST_HOVER_TRANSITION, COARSE_POINTER_ROW_HEIGHT_CLASS,
     active ? SIDEBAR_ROW_SELECTED_STATE_CLASS : [SIDEBAR_ROW_INTERACTIVE_STATE_CLASS, SIDEBAR_ROW_ACCENT_STATE_CLASS],
-    "gap-0")}>
-    {overview ? <>
-      <a {...overview} data-sidebar-rename-anchor="" aria-current={active ? "page" : undefined} className={labelClass}>{label}</a>
-      <Button type="button" variant="ghost" size="icon" className={cn(SIDEBAR_CONTROL_BUTTON_CLASS, "[&_[data-icon-root]]:size-3")}
-        aria-label={`${expanded ? "Collapse" : "Expand"} ${name}`} aria-expanded={expanded} onClick={toggle}>
-        {chevron}
-      </Button>
-    </> : <button type="button" data-sidebar-rename-anchor="" aria-expanded={expanded} onClick={toggle}
-      className={cn(labelClass, "pl-2")}>{label}{chevron}</button>}
+    "relative gap-0")}>
+    {overview
+      ? <a {...overview} aria-label={name} aria-current={active ? "page" : undefined} className={overlayClass} />
+      : <button type="button" aria-hidden="true" tabIndex={-1} onClick={toggle} className={overlayClass} />}
+    <span data-sidebar-rename-anchor="" aria-expanded={expanded}
+      className={cn("pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-left", overview ? "" : "pl-2")}>
+      {label}
+      {chevron}
+    </span>
     {(primaryAction || busy) ? <span className="flex shrink-0 items-center justify-end">
       <span className={cn("relative shrink-0 [@media(hover:none)]:flex [@media(hover:none)]:w-auto [@media(hover:none)]:items-center", COARSE_POINTER_ROW_ACTION_SIZE_CLASS)}>
         {busy ? <span data-sidebar-project-busy="" role="status" aria-label={`${name} has working threads`} className={cn(primaryAction && SIDEBAR_HOVER_ACTIONS_FADE_CLASS,
