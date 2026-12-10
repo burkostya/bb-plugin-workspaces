@@ -265,7 +265,8 @@ describe("Workspace sidebar", () => {
     const title = repo.getByRole("link", { name: "Open Update API" }).parentElement!.querySelector(".bb-thread-title")!;
     const chevron = repo.getByRole("button", { name: "Collapse Update API threads" });
     // The toggle chevron trails the thread title, like the built-in Threads sidebar.
-    expect(chevron.previousElementSibling).toBe(title);
+    expect(chevron.previousElementSibling).toBe(title.parentElement);
+    expect(chevron.previousElementSibling!.contains(title)).toBe(true);
     fireEvent.click(chevron);
     expect(repo.queryByRole("link", { name: "Open Child" })).toBeNull();
     // The same thread collapses in every workspace where it appears.

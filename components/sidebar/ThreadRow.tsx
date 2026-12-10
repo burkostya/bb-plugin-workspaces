@@ -200,7 +200,12 @@ export const ThreadRow = memo(function ThreadRow({
             }}
           />
           <span className={showRowMetadata ? "flex min-w-0 basis-full items-center gap-1.5 self-stretch" : "contents"}>
-            <span className="pointer-events-none relative flex min-w-0 flex-1 items-center self-stretch">
+            <span className={cn(
+              "pointer-events-none relative flex min-w-0 items-center self-stretch",
+              // Standard layout: the title wrapper only grows when the row has no collapsible
+              // children, so the chevron trails the name with the row's gap-1.5.
+              !(hasChildren && onToggleCollapsed) && "flex-1",
+            )}>
               {provider ? <Tooltip>
                 <TooltipTrigger asChild>
                   <span data-sidebar-thread-provider={provider.id} role="img" aria-label={provider.displayName}
@@ -216,14 +221,14 @@ export const ThreadRow = memo(function ThreadRow({
                 <TooltipContent side="top">{provider.displayName}</TooltipContent>
               </Tooltip> : null}
               <span className="bb-thread-title" title={labelTitle}><ThreadTitle threadId={thread.id} /></span>
-              {hasChildren && onToggleCollapsed ? <SidebarChildToggleChevron
-                isCollapsed={isCollapsed}
-                expandLabel={`Expand ${labelTitle} threads`}
-                collapseLabel={`Collapse ${labelTitle} threads`}
-                onToggle={onToggleCollapsed}
-                revealOnHover={!isCollapsed} />
-              : null}
             </span>
+            {hasChildren && onToggleCollapsed ? <SidebarChildToggleChevron
+              isCollapsed={isCollapsed}
+              expandLabel={`Expand ${labelTitle} threads`}
+              collapseLabel={`Collapse ${labelTitle} threads`}
+              onToggle={onToggleCollapsed}
+              revealOnHover={!isCollapsed} />
+            : null}
           </span>
           {showRowMetadata ? <span className={cn("mt-px flex min-w-0 basis-full", provider !== undefined && "pl-6")}>
             <ThreadRowMetadata thread={thread} />
