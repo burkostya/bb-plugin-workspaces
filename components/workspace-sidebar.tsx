@@ -15,6 +15,7 @@ import { WorkspaceGlyph } from "./ui/workspace-icon-picker";
 import { COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS, COARSE_POINTER_ROW_ACTION_SIZE_CLASS, COARSE_POINTER_ROW_HEIGHT_CLASS } from "./ui/coarse-pointer-sizing";
 import { LIST_HOVER_TRANSITION } from "./ui/motion";
 import { cn } from "../lib/utils";
+import { useCollapsedKeys } from "../hooks/useCollapsedKeys";
 import { sidebarContract } from "../src/sidebar-contract";
 import { groupSidebar, projectGroupHasActive, type SidebarThreadNode } from "../src/sidebar-model";
 import { WORKSPACES_MANAGE_SUB_PATH, workspaceComposeSubPath, workspacePanelHref, workspaceRoute, workspaceSubPath, workspaceThreadId } from "../src/workspace-routes";
@@ -109,7 +110,7 @@ export function WorkspaceSidebar({ subPath }: PluginNavPanelProps) {
     void preferences.refetch();
   }
   const [includeArchived, setIncludeArchived] = useState(false);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const { collapsed, toggle } = useCollapsedKeys();
   const { projects, threads, status, experimental_archived: archived } = experimental_useSidebarThreads({
     experimental_lifecycles: includeArchived ? allLifecycles : activeLifecycles,
   });
@@ -138,15 +139,6 @@ export function WorkspaceSidebar({ subPath }: PluginNavPanelProps) {
     }
     return keys;
   }, [groups, hiddenChildren]);
-
-  function toggle(key: string) {
-    setCollapsed((previous) => {
-      const next = new Set(previous);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }
 
   // A thread can appear in multiple expanded workspaces, but gets just one shortcut target.
   const shortcutTargets = new Set<string>();

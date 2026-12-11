@@ -8,6 +8,7 @@ import { WORKSPACE_MIGRATIONS, WorkspaceStore } from "./src/store";
 import { ensureWorkspaceProject, renameStoredWorkspaceProject, type ProjectRecord } from "./src/workspace-project";
 import { DEFAULT_WORKSPACES_DIRECTORY, workspaceDirectorySchema, writeWorkspaceDefinition } from "./src/workspace-storage";
 import { SIDEBAR_TAG, sidebarContract } from "./src/sidebar-contract";
+import { collapsedKeysSchema, sidebarStateContract } from "./src/sidebar-state";
 
 const repositorySchema = z.object({ projectId: z.string(), alias: z.string(), ordinal: z.number().int() });
 const workspaceSchema = z.object({
@@ -50,6 +51,7 @@ const expansionResultSchema = z.object({
 
 export const rpcContract = defineRpcContract({
   ...sidebarContract,
+  ...sidebarStateContract,
   dashboard: { input: z.null(), output: z.object({ workspaces: z.array(workspaceSchema), sessions: z.array(sessionSchema), projects: z.array(projectSchema) }) },
   workspace_create: { input: workspaceDraftSchema, output: workspaceSchema },
   workspace_update: { input: z.object({ id: z.string(), expectedRevision: z.number().int(), draft: workspaceDraftSchema }), output: workspaceSchema },
@@ -288,8 +290,21 @@ export default async function plugin(bb: BbPluginApi) {
     };
   });
 
+  const collapsedStateKey = "sidebar:collapsed";
+  async function readCollapsedKeys(): Promise<string[]> {
+    const stored = await bb.storage.kv.get<unknown>(collapsedStateKey);
+    const parsed = collapsedKeysSchema.safeParse(stored);
+    return parsed.success ? [...new Set(parsed.data)] : [];
+  }
+
   bb.rpc.register(rpcContract, {
     sidebar: () => store.sidebar(),
+    sidebar_collapsed_get: async () => ({ keys: await readCollapsedKeys() }),
+    sidebar_collapsed_set: async ({ keys }) => {
+      const normalized = [...new Set(keys)];
+      await bb.storage.kv.set(collapsedStateKey, normalized);
+      return { keys: normalized };
+    },
     dashboard: async () => {
       const errors = await reconcileActiveSessionsForListing();
       return { workspaces: store.list(true), sessions: sessionsWithReconciliationErrors(errors), projects: await projects() };

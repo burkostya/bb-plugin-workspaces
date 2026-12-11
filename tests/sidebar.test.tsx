@@ -45,7 +45,13 @@ async function renderSidebar(readMembership: () => WorkspaceSidebarData = () => 
   </CompactViewportOverrideProvider> }, { subPath }, {
     context: { projectId: "proj_shared", threadId: "thr_shared" },
     ...options,
-    rpc: { sidebar: readMembership, listPreferences: () => ({ preferences: { rowActions: ["bb--core/archive"] } }), ...options.rpc },
+    rpc: {
+      sidebar: readMembership,
+      listPreferences: () => ({ preferences: { rowActions: ["bb--core/archive"] } }),
+      sidebar_collapsed_get: () => ({ keys: [] }),
+      sidebar_collapsed_set: (input: unknown) => ({ keys: (input as { keys: string[] }).keys }),
+      ...options.rpc,
+    },
     sidebarThreads: options.sidebarThreads ?? { status: "ready", projects: sidebarProjects, threads: sidebarThreads },
   });
 }
@@ -286,6 +292,54 @@ describe("Workspace sidebar", () => {
     expect(chevron.previousElementSibling?.textContent).toBe("Product");
     expect(chevron.parentElement?.contains(product.getByRole("link", { name: "Product" }))).toBe(false);
     view.lifecycle.unmount();
+  });
+
+  it("persists collapsed branches across sidebar remounts like the built-in thread list", async () => {
+    const storedKeys: string[] = [];
+    const writes: string[][] = [];
+    const render = async () => {
+      const app = await loadPluginApp(() => import("../app"));
+      const Sidebar = app.navPanels.find(({ id }) => id === "workspaces")?.experimental_sidebar;
+      if (!Sidebar) throw new Error("Missing Workspace section sidebar registration");
+      return renderSlot({ component: (props: { subPath: string }) => <CompactViewportOverrideProvider isCompactViewport={true}>
+        <Sidebar {...props} />
+      </CompactViewportOverrideProvider> }, { subPath: "" }, {
+        context: { projectId: "proj_shared", threadId: "thr_shared" },
+        rpc: {
+          sidebar: () => membership,
+          listPreferences: () => ({ preferences: { rowActions: ["bb--core/archive"] } }),
+          sidebar_collapsed_get: () => ({ keys: [...storedKeys] }),
+          sidebar_collapsed_set: (input: unknown) => {
+            const keys = (input as { keys: string[] }).keys;
+            writes.push([...keys]);
+            storedKeys.length = 0;
+            storedKeys.push(...keys);
+            return { keys: [...storedKeys] };
+          },
+        },
+        sidebarThreads: { status: "ready", projects: sidebarProjects, threads: sidebarThreads },
+      });
+    };
+    const view = await render();
+    const product = within(await view.findByRole("region", { name: "Product" }));
+    // Unmounting before the debounce fires still persists the pending toggle.
+    fireEvent.click(product.getByRole("button", { name: "Collapse Product" }));
+    view.lifecycle.unmount();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toEqual(["workspace:ws_a"]);
+    // The next mount restores the stored collapse set.
+    const reopened = await render();
+    expect(await reopened.findByRole("button", { name: "Expand Product" })).toBeTruthy();
+    expect(within(reopened.getByRole("region", { name: "Product" })).queryByRole("region", { name: "Shared API" })).toBeNull();
+    // Expanding again writes the emptied set once the debounce settles.
+    fireEvent.click(reopened.getByRole("button", { name: "Expand Product" }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1]).toEqual([]);
+    reopened.lifecycle.unmount();
+    const third = await render();
+    expect(await third.findByRole("button", { name: "Collapse Product" })).toBeTruthy();
+    expect(within(third.getByRole("region", { name: "Product" })).getByRole("region", { name: "Shared API" })).toBeTruthy();
+    third.lifecycle.unmount();
   });
 
   it("adds a separate Workspaces destination without replacing the Home thread list", async () => {

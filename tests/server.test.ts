@@ -6,6 +6,7 @@ import { createFakePluginHost as fakePluginHost, makePluginAgentConfigurationCon
 import plugin from "../server";
 import { WorkspaceStore } from "../src/store";
 import { DEFAULT_BASE_REF, type SessionSnapshot, type Workspace } from "../src/contracts";
+import { COLLAPSED_KEYS_LIMIT } from "../src/sidebar-state";
 import type { PreparedRepository } from "../src/worktrees";
 
 let directory: string;
@@ -730,5 +731,28 @@ describe("Workspaces plugin server", () => {
         repository: { projectId: "proj_billing", alias: "billing", sourcePath: "/repos/billing", baseRef: DEFAULT_BASE_REF },
       },
     });
+  });
+});
+
+describe("Workspaces sidebar collapse state", () => {
+  it("defaults to an empty set and round-trips deduped keys through kv storage", async () => {
+    const { bb, harness } = createFakePluginHost({ pluginId: "workspaces" });
+    await plugin(bb);
+    expect(await harness.behavior.callRpc("sidebar_collapsed_get", null)).toEqual({ keys: [] });
+    await harness.behavior.callRpc("sidebar_collapsed_set", {
+      keys: ["workspace:ws_a", "thread:thr_shared", "workspace:ws_a"],
+    });
+    expect(await harness.behavior.callRpc("sidebar_collapsed_get", null)).toEqual({
+      keys: ["workspace:ws_a", "thread:thr_shared"],
+    });
+    await harness.behavior.callRpc("sidebar_collapsed_set", { keys: [] });
+    expect(await harness.behavior.callRpc("sidebar_collapsed_get", null)).toEqual({ keys: [] });
+  });
+
+  it("rejects collapse sets beyond the stored limit", async () => {
+    const { bb, harness } = createFakePluginHost({ pluginId: "workspaces" });
+    await plugin(bb);
+    const keys = Array.from({ length: COLLAPSED_KEYS_LIMIT + 1 }, (_, index) => `thread:thr_${index}`);
+    await expect(harness.behavior.callRpc("sidebar_collapsed_set", { keys })).rejects.toThrow(/validation/i);
   });
 });
