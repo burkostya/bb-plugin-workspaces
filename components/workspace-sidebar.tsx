@@ -36,6 +36,7 @@ import {
   SIDEBAR_ROW_BASE_CLASS,
   SIDEBAR_ROW_INTERACTIVE_STATE_CLASS,
   SIDEBAR_ROW_SELECTED_STATE_CLASS,
+  SIDEBAR_STANDARD_ROW_PADDING_CLASS,
 } from "./sidebar/sidebar-row-classes";
 
 const activeLifecycles = ["active"] as const;
@@ -67,7 +68,7 @@ function BranchRow({ name, expanded, toggle, icon, glyph, overview, active, busy
       ? <a {...overview} aria-label={name} aria-current={active ? "page" : undefined} className={overlayClass} />
       : <button type="button" aria-hidden="true" tabIndex={-1} onClick={toggle} className={overlayClass} />}
     <span data-sidebar-rename-anchor="" aria-expanded={expanded}
-      className={cn("pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-left", overview ? "" : "pl-2")}>
+      className={cn("pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-left", SIDEBAR_STANDARD_ROW_PADDING_CLASS)}>
       {label}
       {chevron}
     </span>

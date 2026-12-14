@@ -87,6 +87,18 @@ describe("Workspace sidebar", () => {
     view.lifecycle.unmount();
   });
 
+  it("keeps the standard left padding on every workspace row label, overview link or not", async () => {
+    const view = await renderSidebar();
+    const product = await view.findByRole("region", { name: "Product" });
+    const unassigned = view.getByRole("region", { name: "Without a workspace" });
+    // A real workspace row carries an overview link, the synthetic one a plain
+    // button; neither may drop the standard inset from the visible label.
+    for (const region of [product, unassigned]) {
+      const label = region.querySelector<HTMLElement>("[data-sidebar-rename-anchor]");
+      expect(label?.classList.contains("pl-2")).toBe(true);
+    }
+  });
+
   it("nests visible descendants under parents in each workspace without duplicating shortcut targets", async () => {
     const child = thread("thr_child", "proj_shared", "Child", { parentThreadId: "thr_shared", updatedAt: 3 });
     const olderChild = thread("thr_older_child", "proj_shared", "Older child", { parentThreadId: "thr_shared", updatedAt: 2 });
