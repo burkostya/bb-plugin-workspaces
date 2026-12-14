@@ -99,6 +99,16 @@ describe("Workspace sidebar", () => {
     }
   });
 
+  it("shows the stored custom glyph in the sidebar row once the icon catalog arrives", async () => {
+    const view = await renderSidebar();
+    const product = await view.findByRole("region", { name: "Product" });
+    // The row mounts before the lazily imported Hugeicons catalog resolves; the
+    // glyph must swap from the default to the stored name, not stay pinned.
+    await waitFor(() => {
+      expect(product.querySelector('[data-icon="Cloud"]')).toBeTruthy();
+    }, { timeout: 15000 });
+  });
+
   it("nests visible descendants under parents in each workspace without duplicating shortcut targets", async () => {
     const child = thread("thr_child", "proj_shared", "Child", { parentThreadId: "thr_shared", updatedAt: 3 });
     const olderChild = thread("thr_older_child", "proj_shared", "Older child", { parentThreadId: "thr_shared", updatedAt: 2 });

@@ -18,8 +18,11 @@ export function WorkspaceGlyph({ name, className, "aria-label": ariaLabel }: {
   className?: string;
   "aria-label"?: string;
 }) {
-  const resolved = useMemo(() => (name === "" ? null : findWorkspaceIcon(name)), [name]);
-  const catalogLoaded = useSyncExternalStore(subscribeWorkspaceIconCatalog, getWorkspaceIconCatalog, getWorkspaceIconCatalog) !== null;
+  const catalog = useSyncExternalStore(subscribeWorkspaceIconCatalog, getWorkspaceIconCatalog, getWorkspaceIconCatalog);
+  // The map lookup is cheap; memoizing on `name` alone would pin the fallback
+  // forever when the catalog arrives after mount (stale resolved = null).
+  const resolved = name === "" ? null : findWorkspaceIcon(name);
+  const catalogLoaded = catalog !== null;
   useEffect(() => {
     if (name !== "" && findWorkspaceIcon(name) === null) void preloadWorkspaceIconCatalog().catch(() => undefined);
   }, [name]);
