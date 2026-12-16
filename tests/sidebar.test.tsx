@@ -207,6 +207,8 @@ describe("Workspace sidebar", () => {
     expect(foreignRow.classList.contains("opacity-60")).toBe(true);
     expect(nativeRow.classList.contains("opacity-60")).toBe(false);
     expect(within(foreignRow).getByRole("button", { name: "Show Cross child in its project" })).toBeTruthy();
+    // The jump arrow trails the branch so the hover-actions overlay never covers it.
+    expect(foreignRow.querySelector("[data-sidebar-thread-trailing]")!.lastElementChild?.tagName).toBe("BUTTON");
     expect(within(nativeRow).queryByRole("button", { name: /Show Cross child/ })).toBeNull();
     // A same-project child nests plain, without a jump button.
     const sameRow = within(nested).getByRole("link", { name: "Open Same child" }).closest(".bb-sidebar-hover-actions-row") as HTMLElement;

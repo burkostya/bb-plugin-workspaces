@@ -61,9 +61,9 @@ import { toThreadActionTarget } from "./threadActionTarget";
 const NO_HIDDEN_THREADS: readonly PluginSidebarThread[] = [];
 const ARCHIVED_ROW_ACTION_KEYS = ["bb--core/archive"];
 
-function getHoverActionsInsetStyle(actionCount: number): CSSProperties {
+function getHoverActionsInsetStyle(actionCount: number, extra = 0): CSSProperties {
   return {
-    "--bb-sidebar-hover-actions-inset": `calc(var(--spacing) * ${7.5 * actionCount})`,
+    "--bb-sidebar-hover-actions-inset": `calc(var(--spacing) * ${7.5 * actionCount + extra})`,
   } as CSSProperties;
 }
 
@@ -183,7 +183,7 @@ export const ThreadRow = memo(function ThreadRow({
           "relative flex min-w-0 flex-1 items-center gap-1.5 self-stretch",
           showRowMetadata && "flex-wrap content-center gap-y-0 py-1 has-[[data-thread-row-metadata][data-has-items]]:py-1.25 has-[[data-thread-row-metadata][data-has-items]]:[&_.bb-thread-title]:leading-4",
           !shortcut && SIDEBAR_HOVER_ACTIONS_INSET_CLASS,
-        )} style={getHoverActionsInsetStyle(quickActions.length)}>
+        )} style={getHoverActionsInsetStyle(quickActions.length, onJumpToHome ? 7 : 0)}>
           <a
             ref={rowLinkRef}
             href={workspacePanelHref(threadSubPath)}
@@ -244,13 +244,6 @@ export const ThreadRow = memo(function ThreadRow({
           </span> : null}
         </span>
         <span data-sidebar-thread-trailing="" className="flex shrink-0 items-center gap-0.5">
-          {onJumpToHome ? (
-            <button type="button" aria-label={`Show ${labelTitle} in its project`} title={`Show ${labelTitle} in its project`}
-              onClick={(event) => { event.stopPropagation(); onJumpToHome(); }}
-              className={cn(SIDEBAR_CONTROL_BUTTON_CLASS, "text-subtle-foreground hover:text-foreground")}>
-              <Icon name="ArrowUpRight" className={COARSE_POINTER_ICON_SIZE_CLASS} />
-            </button>
-          ) : null}
           {archived ? (
             <span className="relative flex items-center">
               <span className="hidden [@media(hover:none)]:inline-flex"><ThreadStatusGlyph indicator="none" archived /></span>
@@ -285,6 +278,14 @@ export const ThreadRow = memo(function ThreadRow({
               </span>
             </span>
           )}
+          {/* Trailing the branch keeps the hover-actions overlay (anchored to the branch box) off the jump arrow. */}
+          {onJumpToHome ? (
+            <button type="button" aria-label={`Show ${labelTitle} in its project`} title={`Show ${labelTitle} in its project`}
+              onClick={(event) => { event.stopPropagation(); onJumpToHome(); }}
+              className={cn(SIDEBAR_CONTROL_BUTTON_CLASS, "text-subtle-foreground hover:text-foreground")}>
+              <Icon name="ArrowUpRight" className={COARSE_POINTER_ICON_SIZE_CLASS} />
+            </button>
+          ) : null}
         </span>
       </div>
     </ThreadActionsContextMenu>
