@@ -206,14 +206,14 @@ describe("Workspace sidebar", () => {
     const nativeRow = native.closest(".bb-sidebar-hover-actions-row") as HTMLElement;
     expect(foreignRow.classList.contains("opacity-60")).toBe(true);
     expect(nativeRow.classList.contains("opacity-60")).toBe(false);
-    expect(within(foreignRow).getByRole("button", { name: "Show Cross child in its project" })).toBeTruthy();
+    expect(within(foreignRow).getByRole("button", { name: "Open Cross child in its project" })).toBeTruthy();
     // The jump arrow trails the branch so the hover-actions overlay never covers it.
     expect(foreignRow.querySelector("[data-sidebar-thread-trailing]")!.lastElementChild?.tagName).toBe("BUTTON");
-    expect(within(nativeRow).queryByRole("button", { name: /Show Cross child/ })).toBeNull();
+    expect(within(nativeRow).queryByRole("button", { name: /Open Cross child in its project/ })).toBeNull();
     // A same-project child nests plain, without a jump button.
     const sameRow = within(nested).getByRole("link", { name: "Open Same child" }).closest(".bb-sidebar-hover-actions-row") as HTMLElement;
     expect(sameRow.classList.contains("opacity-60")).toBe(false);
-    expect(within(sameRow).queryByRole("button", { name: /^Show / })).toBeNull();
+    expect(within(sameRow).queryByRole("button", { name: / in its project$/ })).toBeNull();
     // Shortcut targets and the home marker stay on the native row only.
     expect(foreign.hasAttribute("data-sidebar-thread-shortcut-target")).toBe(false);
     expect(native.hasAttribute("data-sidebar-thread-shortcut-target")).toBe(true);
@@ -237,9 +237,14 @@ describe("Workspace sidebar", () => {
       const foreign = within(within(shared).getByRole("link", { name: "Open Update API" }).closest("li")!.querySelector("ul")!)
         .getByRole("link", { name: "Open Cross child" });
       const jump = within(foreign.closest(".bb-sidebar-hover-actions-row")!)
-        .getByRole("button", { name: "Show Cross child in its project" });
+        .getByRole("button", { name: "Open Cross child in its project" });
       fireEvent.click(jump);
       await waitFor(() => expect(view.queryByRole("region", { name: "Personal" })).toBeTruthy());
+      // Selection lives in the route: the jump must navigate to the home thread, or the
+      // sidebar keeps highlighting the thread the jump started from.
+      expect(view.inspection.navigateCalls).toEqual([
+        { method: "toPluginPanel", path: "workspaces", options: { subPath: "thread/thr_cross_child" } },
+      ]);
       expect(scrollIntoView).toHaveBeenCalled();
       const native = document.querySelector<HTMLElement>(
         '[data-sidebar-thread-id="thr_cross_child"][data-sidebar-thread-home="unassigned|project:proj_loose"]',

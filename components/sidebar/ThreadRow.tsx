@@ -282,7 +282,7 @@ export const ThreadRow = memo(function ThreadRow({
               The button is not a flex container by default, so the inline SVG would sit on the text
               baseline and render above the middle of the 28px box; center it like every other icon button. */}
           {onJumpToHome ? (
-            <button type="button" aria-label={`Show ${labelTitle} in its project`} title={`Show ${labelTitle} in its project`}
+            <button type="button" aria-label={`Open ${labelTitle} in its project`} title={`Open ${labelTitle} in its project`}
               onClick={(event) => { event.stopPropagation(); onJumpToHome(); }}
               className={cn(SIDEBAR_CONTROL_BUTTON_CLASS, "inline-flex items-center justify-center", "text-subtle-foreground hover:text-foreground")}>
               <Icon name="ArrowUpRight" className={COARSE_POINTER_ICON_SIZE_CLASS} />

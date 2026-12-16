@@ -18,7 +18,7 @@ import { cn } from "../lib/utils";
 import { useCollapsedKeys } from "../hooks/useCollapsedKeys";
 import { sidebarContract } from "../src/sidebar-contract";
 import { groupSidebar, projectGroupHasActive, type SidebarThreadNode, type ThreadHome } from "../src/sidebar-model";
-import { WORKSPACES_MANAGE_SUB_PATH, workspaceComposeSubPath, workspacePanelHref, workspaceRoute, workspaceSubPath, workspaceThreadId } from "../src/workspace-routes";
+import { WORKSPACES_MANAGE_SUB_PATH, workspaceComposeSubPath, workspacePanelHref, workspaceRoute, workspaceSubPath, workspaceThreadId, workspaceThreadSubPath } from "../src/workspace-routes";
 import { DEFAULT_ROW_ACTIONS, THREAD_LIST_PLUGIN, threadListPreferences } from "../src/thread-list-preferences";
 import { CustomizeRowActions } from "./workspace-row-actions";
 import { SidebarControlButton, SidebarRowControls } from "./sidebar/SidebarRowControls";
@@ -160,6 +160,10 @@ export function WorkspaceSidebar({ subPath }: PluginNavPanelProps) {
     if (collapsed.has(workspaceKey)) toggle(workspaceKey);
     if (collapsed.has(projectKey)) toggle(projectKey);
     setPendingJump({ threadId, homeKey: home.key });
+    // Sidebar selection is derived from the active route, so revealing the native row is
+    // not enough: without navigating, the sidebar keeps highlighting the thread the
+    // jump started from instead of the one being jumped to.
+    navigate.toPluginPanel("workspaces", { subPath: workspaceThreadSubPath(threadId) });
   }
   function renderThread({ thread, children, foreign, home }: SidebarThreadNode, workspaceId: string): ReactNode {
     const shortcutTarget = !foreign && !shortcutTargets.has(thread.id);
