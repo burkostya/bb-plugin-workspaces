@@ -98,7 +98,8 @@ function renderThreadActionsTrigger(props: PluginThreadActionsTriggerProps) {
 
 export const ThreadRow = memo(function ThreadRow({
   thread, hiddenThreads = NO_HIDDEN_THREADS, hiddenChildrenHaveDraft, provider, showRowMetadata,
-  isActive, shortcutTarget, actionKeys, onCustomize, hasChildren = false, isCollapsed = false, onToggleCollapsed, children,
+  isActive, shortcutTarget, actionKeys, onCustomize, hasChildren = false, isCollapsed = false, onToggleCollapsed,
+  foreign = false, homeKey, onJumpToHome, children,
 }: {
   thread: PluginSidebarThread;
   children?: ReactNode;
@@ -113,6 +114,11 @@ export const ThreadRow = memo(function ThreadRow({
   hasChildren?: boolean;
   isCollapsed?: boolean;
   onToggleCollapsed?: () => void;
+  /** Marks the extra nested copy of a thread whose parent lives in another group. */
+  foreign?: boolean;
+  /** Home group key, set only on the native occurrence so a jump can find it. */
+  homeKey?: string;
+  onJumpToHome?: () => void;
 }) {
   const navigate = useBbNavigate();
   const threadSubPath = workspaceThreadSubPath(thread.id);
@@ -164,6 +170,8 @@ export const ThreadRow = memo(function ThreadRow({
           !isActive && miniMap && SIDEBAR_ROW_OPEN_IN_SPLIT_STATE_CLASS,
           !isActive && SIDEBAR_ROW_ACCENT_STATE_CLASS,
           !isActive && "has-[[data-thread-action][aria-expanded=true]]:bg-sidebar-accent",
+          // A nested copy from another project is a pointer, not a home: keep it quiet.
+          foreign && !isActive && "opacity-60",
         )}
         onClick={(event) => {
           if (event.target !== event.currentTarget && (!(event.target instanceof Element) ||
@@ -182,6 +190,7 @@ export const ThreadRow = memo(function ThreadRow({
             draggable={false}
             data-sidebar-thread-shortcut-target={shortcutTarget ? "" : undefined}
             data-sidebar-thread-id={thread.id}
+            data-sidebar-thread-home={homeKey}
             data-sidebar-rename-anchor=""
             aria-label={linkLabel}
             aria-current={isActive ? "page" : undefined}
@@ -235,6 +244,13 @@ export const ThreadRow = memo(function ThreadRow({
           </span> : null}
         </span>
         <span data-sidebar-thread-trailing="" className="flex shrink-0 items-center gap-0.5">
+          {onJumpToHome ? (
+            <button type="button" aria-label={`Show ${labelTitle} in its project`} title={`Show ${labelTitle} in its project`}
+              onClick={(event) => { event.stopPropagation(); onJumpToHome(); }}
+              className={cn(SIDEBAR_CONTROL_BUTTON_CLASS, "text-subtle-foreground hover:text-foreground")}>
+              <Icon name="ArrowUpRight" className={COARSE_POINTER_ICON_SIZE_CLASS} />
+            </button>
+          ) : null}
           {archived ? (
             <span className="relative flex items-center">
               <span className="hidden [@media(hover:none)]:inline-flex"><ThreadStatusGlyph indicator="none" archived /></span>

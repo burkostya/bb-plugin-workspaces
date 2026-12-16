@@ -176,14 +176,78 @@ describe("Workspace sidebar", () => {
       ["Shared API", "Active child"], ["Shared API", "Visible child of hidden parent"],
       ["Shared API", "Project child of session"], ["Frontend", "Child in Frontend"],
     ]) {
-      const repo = within(product.getByRole("region", { name: projectName }));
-      const link = repo.getByRole("link", { name: `Open ${title}` });
-      expect(link.closest("li")?.parentElement).toBe(repo.getByRole("list"));
+      const repo = product.getByRole("region", { name: projectName });
+      const link = within(repo).getByRole("link", { name: `Open ${title}` });
+      // The root list is the one the section carries directly; nested lists hold foreign copies.
+      expect(link.closest("li")?.parentElement).toBe(repo.querySelector(":scope > ul"));
     }
     expect(product.queryByRole("link", { name: "Open Internal helper" })).toBeNull();
     fireEvent.click(view.getByRole("button", { name: "Show archived threads" }));
     const archivedParent = product.getByRole("link", { name: "Open Archived task" });
     expect(within(archivedParent.closest("li")!).getByRole("link", { name: "Open Active child" })).toBeTruthy();
+  });
+
+  it("nests a child from another project under its parent, dimmed, with a jump back to its own row", async () => {
+    const crossChild = thread("thr_cross_child", "proj_app", "Cross child", { parentThreadId: "thr_shared", updatedAt: 3 });
+    const sameChild = thread("thr_same_child", "proj_shared", "Same child", { parentThreadId: "thr_shared", updatedAt: 4 });
+    const view = await renderSidebar(() => membership, {
+      sidebarThreads: { status: "ready", projects: sidebarProjects, threads: [...sidebarThreads, crossChild, sameChild] },
+    });
+    const product = within(await view.findByRole("region", { name: "Product" }));
+    const shared = product.getByRole("region", { name: "Shared API" });
+    const nested = within(shared).getByRole("link", { name: "Open Update API" }).closest("li")!.querySelector<HTMLUListElement>(":scope > ul")!;
+    const foreign = within(nested).getByRole("link", { name: "Open Cross child" });
+    const frontend = within(product.getByRole("region", { name: "Frontend" }));
+    const native = frontend.getByRole("link", { name: "Open Cross child" });
+    // The native copy stays at the root of the child's own project.
+    expect(native.closest("li")?.parentElement).toBe(frontend.getByRole("list"));
+    // Only the nested copy is dimmed and carries the jump control.
+    const foreignRow = foreign.closest(".bb-sidebar-hover-actions-row") as HTMLElement;
+    const nativeRow = native.closest(".bb-sidebar-hover-actions-row") as HTMLElement;
+    expect(foreignRow.classList.contains("opacity-60")).toBe(true);
+    expect(nativeRow.classList.contains("opacity-60")).toBe(false);
+    expect(within(foreignRow).getByRole("button", { name: "Show Cross child in its project" })).toBeTruthy();
+    expect(within(nativeRow).queryByRole("button", { name: /Show Cross child/ })).toBeNull();
+    // A same-project child nests plain, without a jump button.
+    const sameRow = within(nested).getByRole("link", { name: "Open Same child" }).closest(".bb-sidebar-hover-actions-row") as HTMLElement;
+    expect(sameRow.classList.contains("opacity-60")).toBe(false);
+    expect(within(sameRow).queryByRole("button", { name: /^Show / })).toBeNull();
+    // Shortcut targets and the home marker stay on the native row only.
+    expect(foreign.hasAttribute("data-sidebar-thread-shortcut-target")).toBe(false);
+    expect(native.hasAttribute("data-sidebar-thread-shortcut-target")).toBe(true);
+    expect(foreign.getAttribute("data-sidebar-thread-home")).toBeNull();
+    expect(native.getAttribute("data-sidebar-thread-home")).toBe("ws_a|project:proj_app");
+    view.lifecycle.unmount();
+  });
+
+  it("jumps from the nested copy to the thread's own project row and expands its branch", async () => {
+    const crossChild = thread("thr_cross_child", "proj_loose", "Cross child", { parentThreadId: "thr_shared", updatedAt: 3 });
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView as unknown as Element["scrollIntoView"];
+    try {
+      const view = await renderSidebar(() => membership, {
+        sidebarThreads: { status: "ready", projects: sidebarProjects, threads: [...sidebarThreads, crossChild] },
+      });
+      const product = within(await view.findByRole("region", { name: "Product" }));
+      fireEvent.click(view.getByRole("button", { name: "Collapse Without a workspace" }));
+      const shared = product.getByRole("region", { name: "Shared API" });
+      const foreign = within(within(shared).getByRole("link", { name: "Open Update API" }).closest("li")!.querySelector("ul")!)
+        .getByRole("link", { name: "Open Cross child" });
+      const jump = within(foreign.closest(".bb-sidebar-hover-actions-row")!)
+        .getByRole("button", { name: "Show Cross child in its project" });
+      fireEvent.click(jump);
+      await waitFor(() => expect(view.queryByRole("region", { name: "Personal" })).toBeTruthy());
+      expect(scrollIntoView).toHaveBeenCalled();
+      const native = document.querySelector<HTMLElement>(
+        '[data-sidebar-thread-id="thr_cross_child"][data-sidebar-thread-home="unassigned|project:proj_loose"]',
+      );
+      expect(native).toBeTruthy();
+      expect(document.activeElement).toBe(native);
+      view.lifecycle.unmount();
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
   });
 
   it("opens threads and the project composer inside Workspaces, expanding the project if needed", async () => {

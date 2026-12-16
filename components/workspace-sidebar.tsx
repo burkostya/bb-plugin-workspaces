@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import {
   experimental_useProviders,
   experimental_useRpcMutation,
@@ -17,7 +17,7 @@ import { LIST_HOVER_TRANSITION } from "./ui/motion";
 import { cn } from "../lib/utils";
 import { useCollapsedKeys } from "../hooks/useCollapsedKeys";
 import { sidebarContract } from "../src/sidebar-contract";
-import { groupSidebar, projectGroupHasActive, type SidebarThreadNode } from "../src/sidebar-model";
+import { groupSidebar, projectGroupHasActive, type SidebarThreadNode, type ThreadHome } from "../src/sidebar-model";
 import { WORKSPACES_MANAGE_SUB_PATH, workspaceComposeSubPath, workspacePanelHref, workspaceRoute, workspaceSubPath, workspaceThreadId } from "../src/workspace-routes";
 import { DEFAULT_ROW_ACTIONS, THREAD_LIST_PLUGIN, threadListPreferences } from "../src/thread-list-preferences";
 import { CustomizeRowActions } from "./workspace-row-actions";
@@ -143,9 +143,27 @@ export function WorkspaceSidebar({ subPath }: PluginNavPanelProps) {
 
   // A thread can appear in multiple expanded workspaces, but gets just one shortcut target.
   const shortcutTargets = new Set<string>();
-  function renderThread({ thread, children }: SidebarThreadNode): ReactNode {
-    const shortcutTarget = !shortcutTargets.has(thread.id);
-    shortcutTargets.add(thread.id);
+  const navRef = useRef<HTMLElement | null>(null);
+  const [pendingJump, setPendingJump] = useState<{ threadId: string; homeKey: string } | null>(null);
+  // The expansion lands in the same commit as the nested copy's button, so focus moves after paint.
+  useEffect(() => {
+    if (!pendingJump) return;
+    const target = navRef.current?.querySelector<HTMLElement>(
+      `[data-sidebar-thread-id="${pendingJump.threadId}"][data-sidebar-thread-home="${pendingJump.homeKey}"]`,
+    );
+    target?.scrollIntoView?.({ block: "nearest" });
+    target?.focus();
+  }, [pendingJump]);
+  function jumpToThreadHome(threadId: string, home: ThreadHome): void {
+    const workspaceKey = `workspace:${home.workspaceId}`;
+    const projectKey = `${workspaceKey}/${home.groupId}`;
+    if (collapsed.has(workspaceKey)) toggle(workspaceKey);
+    if (collapsed.has(projectKey)) toggle(projectKey);
+    setPendingJump({ threadId, homeKey: home.key });
+  }
+  function renderThread({ thread, children, foreign, home }: SidebarThreadNode, workspaceId: string): ReactNode {
+    const shortcutTarget = !foreign && !shortcutTargets.has(thread.id);
+    if (!foreign) shortcutTargets.add(thread.id);
     const hidden = hiddenChildren.get(thread.id);
     // Threads can appear in multiple workspaces; collapsing one occurrence collapses the thread everywhere.
     const hasChildren = children.length > 0;
@@ -154,12 +172,14 @@ export function WorkspaceSidebar({ subPath }: PluginNavPanelProps) {
     return <ThreadRow key={thread.id} thread={thread} hiddenThreads={hidden} hiddenChildrenHaveDraft={hidden?.some(({ id }) => draftThreadIds.has(id)) ?? false}
       provider={showProviderIcons ? providersById.get(thread.providerId) : undefined} showRowMetadata={showRowMetadata}
       isActive={thread.id === activeThreadId} shortcutTarget={shortcutTarget} actionKeys={actionKeys} onCustomize={customize}
-      hasChildren={hasChildren} isCollapsed={isCollapsed} onToggleCollapsed={hasChildren ? () => toggle(threadKey) : undefined}>
-      {hasChildren && !isCollapsed ? <ul role="list" className="mt-0.5 ml-2 space-y-0.5 border-l border-border pl-1.5">{children.map(renderThread)}</ul> : null}
+      hasChildren={hasChildren} isCollapsed={isCollapsed} onToggleCollapsed={hasChildren ? () => toggle(threadKey) : undefined}
+      foreign={foreign} homeKey={foreign || !home || home.workspaceId !== workspaceId ? undefined : home.key}
+      onJumpToHome={foreign && home ? () => jumpToThreadHome(thread.id, home) : undefined}>
+      {hasChildren && !isCollapsed ? <ul role="list" className="mt-0.5 ml-2 space-y-0.5 border-l border-border pl-1.5">{children.map((node) => renderThread(node, workspaceId))}</ul> : null}
     </ThreadRow>;
   }
 
-  return <TooltipProvider><nav aria-label="Workspace threads" className="space-y-0.5 px-2 pb-3 pt-1 text-sm">
+  return <TooltipProvider><nav ref={navRef} aria-label="Workspace threads" className="space-y-0.5 px-2 pb-3 pt-1 text-sm">
     <div className="flex items-center justify-between gap-1 px-1 pb-1 text-xs text-muted-foreground">
       <span className="font-medium">Workspaces</span>
       <div className="flex items-center gap-0.5">
@@ -209,7 +229,7 @@ export function WorkspaceSidebar({ subPath }: PluginNavPanelProps) {
                     if (!projectOpen) toggle(projectKey);
                     navigate.toPluginPanel("workspaces", { subPath: workspaceComposeSubPath(projectId) });
                   }} /> : undefined} />
-              {projectOpen && project.threadTree.length > 0 ? <ul role="list" className="mt-0.5 ml-2 space-y-0.5 pl-1">{project.threadTree.map(renderThread)}</ul> : null}
+              {projectOpen && project.threadTree.length > 0 ? <ul role="list" className="mt-0.5 ml-2 space-y-0.5 pl-1">{project.threadTree.map((node) => renderThread(node, workspace.id))}</ul> : null}
             </section>;
           })}
         </div> : null}
