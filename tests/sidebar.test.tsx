@@ -163,7 +163,7 @@ describe("Workspace sidebar", () => {
     settled.lifecycle.unmount();
   });
 
-  it("keeps children at the group root when their parent is filtered out or belongs to another group", async () => {
+  it("keeps children at the group root when their parent is filtered out and groups foreign-parented ones under a shadow", async () => {
     const threads = [...sidebarThreads,
       thread("thr_live_child", "proj_shared", "Active child", { parentThreadId: "thr_old" }),
       thread("thr_hidden_child", "proj_shared", "Visible child of hidden parent", { parentThreadId: "thr_internal" }),
@@ -174,12 +174,23 @@ describe("Workspace sidebar", () => {
     const product = within(await view.findByRole("region", { name: "Product" }));
     for (const [projectName, title] of [
       ["Shared API", "Active child"], ["Shared API", "Visible child of hidden parent"],
-      ["Shared API", "Project child of session"], ["Frontend", "Child in Frontend"],
     ]) {
       const repo = product.getByRole("region", { name: projectName });
       const link = within(repo).getByRole("link", { name: `Open ${title}` });
       // The root list is the one the section carries directly; nested lists hold foreign copies.
       expect(link.closest("li")?.parentElement).toBe(repo.querySelector(":scope > ul"));
+    }
+    // A parent from another group draws a shadow stub that groups the children instead.
+    for (const [projectName, title, shadowTitle] of [
+      ["Shared API", "Project child of session", "Cross-repo task"],
+      ["Frontend", "Child in Frontend", "Update API"],
+    ]) {
+      const repo = product.getByRole("region", { name: projectName });
+      const shadow = within(repo).getByRole("link", { name: `Open ${shadowTitle}` })
+        .closest(".bb-sidebar-hover-actions-row") as HTMLElement;
+      expect(shadow.classList.contains("opacity-60")).toBe(true);
+      const link = within(repo).getByRole("link", { name: `Open ${title}` });
+      expect(link.closest("li")?.parentElement).toBe(shadow.closest("li")!.querySelector("ul"));
     }
     expect(product.queryByRole("link", { name: "Open Internal helper" })).toBeNull();
     fireEvent.click(view.getByRole("button", { name: "Show archived threads" }));
@@ -199,8 +210,10 @@ describe("Workspace sidebar", () => {
     const foreign = within(nested).getByRole("link", { name: "Open Cross child" });
     const frontend = within(product.getByRole("region", { name: "Frontend" }));
     const native = frontend.getByRole("link", { name: "Open Cross child" });
-    // The native copy stays at the root of the child's own project.
-    expect(native.closest("li")?.parentElement).toBe(frontend.getByRole("list"));
+    // The native copy nests under a shadow of its foreign parent in its own project.
+    const frontendShadow = frontend.getByRole("link", { name: "Open Update API" })
+      .closest(".bb-sidebar-hover-actions-row") as HTMLElement;
+    expect(native.closest("li")?.parentElement).toBe(frontendShadow.closest("li")!.querySelector("ul"));
     // Only the nested copy is dimmed and carries the jump control.
     const foreignRow = foreign.closest(".bb-sidebar-hover-actions-row") as HTMLElement;
     const nativeRow = native.closest(".bb-sidebar-hover-actions-row") as HTMLElement;
@@ -219,6 +232,41 @@ describe("Workspace sidebar", () => {
     expect(native.hasAttribute("data-sidebar-thread-shortcut-target")).toBe(true);
     expect(foreign.getAttribute("data-sidebar-thread-home")).toBeNull();
     expect(native.getAttribute("data-sidebar-thread-home")).toBe("ws_a|project:proj_app");
+    view.lifecycle.unmount();
+  });
+
+  it("groups a project's roots with a foreign parent under one dimmed shadow of that parent", async () => {
+    const child = thread("thr_loose_child", "proj_loose", "Loose child", { parentThreadId: "thr_shared", updatedAt: 3 });
+    const sibling = thread("thr_loose_sibling", "proj_loose", "Loose sibling", { parentThreadId: "thr_shared", updatedAt: 4 });
+    const view = await renderSidebar(() => membership, {
+      sidebarThreads: { status: "ready", projects: sidebarProjects, threads: [...sidebarThreads, child, sibling] },
+    });
+    await view.findByRole("region", { name: "Product" });
+    const unassigned = within(view.getByRole("region", { name: "Without a workspace" }));
+    const loose = within(unassigned.getByRole("region", { name: "Unassigned repo" }));
+    const shadowRow = loose.getByRole("link", { name: "Open Update API" })
+      .closest(".bb-sidebar-hover-actions-row") as HTMLElement;
+    // The shadow is a dimmed pointer with a jump back to the parent's own row.
+    expect(shadowRow.classList.contains("opacity-60")).toBe(true);
+    expect(within(shadowRow).getByRole("button", { name: "Open Update API in its project" })).toBeTruthy();
+    expect(shadowRow.querySelector("[data-sidebar-thread-shortcut-target]")).toBeNull();
+    const group = shadowRow.closest("li")!.querySelector("ul")!;
+    const childRow = within(group).getByRole("link", { name: "Open Loose child" })
+      .closest(".bb-sidebar-hover-actions-row") as HTMLElement;
+    const siblingRow = within(group).getByRole("link", { name: "Open Loose sibling" })
+      .closest(".bb-sidebar-hover-actions-row") as HTMLElement;
+    // Both roots sharing the foreign parent live under the one shadow, and stay undimmed.
+    expect(group.querySelectorAll(":scope > li")).toHaveLength(2);
+    expect(childRow.classList.contains("opacity-60")).toBe(false);
+    expect(siblingRow.classList.contains("opacity-60")).toBe(false);
+    expect(within(childRow).queryByRole("button", { name: / in its project$/ })).toBeNull();
+    expect(within(siblingRow).queryByRole("button", { name: / in its project$/ })).toBeNull();
+    // Unrelated roots stay at the project root.
+    expect(loose.getByRole("link", { name: "Open Loose thread" })).toBeTruthy();
+    // The parent's native row in its own project keeps no shadow styling.
+    const native = within(within(view.getByRole("region", { name: "Product" })).getByRole("region", { name: "Shared API" }))
+      .getByRole("link", { name: "Open Update API" }).closest(".bb-sidebar-hover-actions-row") as HTMLElement;
+    expect(native.classList.contains("opacity-60")).toBe(false);
     view.lifecycle.unmount();
   });
 
