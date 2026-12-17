@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import type { ExperimentalTabRegistration } from "@get-bb/plugin-sdk/app";
+import { readSelectedThreadRoutePath, rememberSelectedThreadRoutePath } from "../src/selected-thread-memory";
 
 const project = {
   id: "proj_auth",
@@ -173,6 +174,7 @@ describe("Workspaces page", () => {
     const root = "/plugins/workspaces/workspaces";
     globalThis.history.replaceState(null, "", `${root}/thread/thr_auth`);
     renderSlot(panel, { subPath: "thread/thr_auth" }).lifecycle.unmount();
+    expect(readSelectedThreadRoutePath()).toBe("/threads/thr_auth");
     globalThis.history.replaceState(null, "", "/threads/thr_home");
     renderSlot(panel, { subPath: "thread/thr_background" }).lifecycle.unmount();
     const background = renderSlot(panel, { subPath: "" }, { rpc: {
@@ -196,6 +198,17 @@ describe("Workspaces page", () => {
     await manage.findByText(/No workspaces yet/);
     expect(manage.inspection.navigateCalls).toEqual([]);
     manage.lifecycle.unmount();
+  });
+
+  it("reopens the thread Home selected when Workspaces has no thread of its own", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    rememberSelectedThreadRoutePath("/projects/proj_one/threads/thr_home");
+    globalThis.history.replaceState(null, "", "/plugins/workspaces/workspaces");
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "" });
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toPluginPanel", path: "workspaces", options: { subPath: "thread/thr_home", replace: true } },
+    ]);
+    slot.lifecycle.unmount();
   });
 
   it("opens management on first entry without keeping the empty entry URL in history", async () => {

@@ -11,7 +11,8 @@ import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { WorkspaceThread } from "@/components/workspace-thread";
 import { WorkspaceCompose } from "@/components/workspace-compose";
 import { WorkspaceGlyph, WorkspaceIconPicker } from "@/components/ui/workspace-icon-picker";
-import { WORKSPACES_MANAGE_SUB_PATH, workspaceComposeProjectId, workspacePanelHref, workspaceRoute, workspaceSubPath, workspaceThreadId, workspaceThreadSubPath } from "./src/workspace-routes";
+import { WORKSPACES_MANAGE_SUB_PATH, workspaceComposeProjectId, workspacePanelHref, workspaceRoute, workspaceSubPath, workspaceThreadId, workspaceThreadRoutePath, workspaceThreadSubPath, workspaceThreadIdFromRoutePath } from "./src/workspace-routes";
+import { readSelectedThreadRoutePath, rememberSelectedThreadRoutePath } from "./src/selected-thread-memory";
 
 type Project = {
   id: string;
@@ -372,8 +373,6 @@ function WorkspaceRepositoryApproval({ interaction, submit, cancel }: PluginPend
   </div>;
 }
 
-const LAST_WORKSPACES_THREAD = "bb-workspaces:last-thread-path";
-
 function WorkspacesPanel(props: PluginNavPanelProps) {
   const { subPath } = props;
   const { toPluginPanel } = useBbNavigate();
@@ -385,18 +384,18 @@ function WorkspacesPanel(props: PluginNavPanelProps) {
   useEffect(() => {
     if (!isCurrentRoute) return;
     if (threadId !== null) {
-      try { globalThis.sessionStorage.setItem(LAST_WORKSPACES_THREAD, workspaceThreadSubPath(threadId)); }
-      catch { /* Storage is optional; the explicit thread URL still works. */ }
+      // The selected thread is shared with Home through one per-tab route
+      // memory, so both destinations resume the same thread.
+      rememberSelectedThreadRoutePath(workspaceThreadRoutePath(threadId));
       return;
     }
     if (!isSectionEntry) return;
-    let target = WORKSPACES_MANAGE_SUB_PATH;
-    try {
-      const saved = globalThis.sessionStorage.getItem(LAST_WORKSPACES_THREAD) ?? "";
-      if (workspaceThreadId(saved) !== null) target = saved;
-    } catch { /* Open management if storage is unavailable. */ }
     // Replace the entry URL so Back never lands on the resume redirect.
-    toPluginPanel("workspaces", { subPath: target, replace: true });
+    const saved = workspaceThreadIdFromRoutePath(readSelectedThreadRoutePath());
+    toPluginPanel("workspaces", {
+      subPath: saved === null ? WORKSPACES_MANAGE_SUB_PATH : workspaceThreadSubPath(saved),
+      replace: true,
+    });
   }, [isCurrentRoute, isSectionEntry, threadId, toPluginPanel]);
 
   if (isSectionEntry) return null;

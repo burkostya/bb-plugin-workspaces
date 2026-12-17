@@ -25,6 +25,18 @@ export function workspaceThreadId(subPath: string): string | null {
   return /^thread\/(thr_[a-zA-Z0-9_-]+)$/.exec(subPath)?.[1] ?? null;
 }
 
+/** Home-style route for a thread id; projectless form keeps the memory portable. */
+export function workspaceThreadRoutePath(threadId: string): string {
+  return `/threads/${encodeURIComponent(threadId)}`;
+}
+
+/** Reads a thread id back out of a stored Home route path, either form. */
+export function workspaceThreadIdFromRoutePath(routePath: string | null): string | null {
+  if (routePath === null) return null;
+  const match = /\/threads\/(thr_[a-zA-Z0-9_-]+)(?:[/?#]|$)/.exec(routePath);
+  return match?.[1] ?? null;
+}
+
 export function workspacePanelHref(subPath: string): string {
   return `/plugins/workspaces/workspaces${subPath ? `/${subPath}` : ""}`;
 }
