@@ -128,7 +128,7 @@ function WorkspaceForm({ projects, initial, onCancel, onSave }: {
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!name.trim() || selected.size === 0 || pending) return;
+    if (!name.trim() || pending) return;
     setPending(true);
     setSaveError(null);
     try {
@@ -156,11 +156,12 @@ function WorkspaceForm({ projects, initial, onCancel, onSave }: {
           <WorkspaceIconPicker value={icon} onChange={setIcon} />
         </div>
         <fieldset className="min-w-0 space-y-2">
-          <legend className="sr-only">Projects</legend>
+          <legend className="sr-only">Projects (optional)</legend>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium">Projects</span>
-            <span className="text-xs tabular-nums text-muted-foreground" aria-live="polite">{selected.size} selected</span>
+            <span className="text-sm font-medium">Projects <span className="font-normal text-muted-foreground">(optional)</span></span>
+            {projects.length > 0 ? <span className="text-xs tabular-nums text-muted-foreground" aria-live="polite">{selected.size} selected</span> : null}
           </div>
+          {projects.length === 0 ? <p className="text-sm text-muted-foreground">No BB projects are available. You can add projects later.</p> : <>
           <Input type="search" aria-label="Search projects" placeholder="Search by name or path…" value={repositoryQuery} onChange={(event) => setRepositoryQuery(event.target.value)} />
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <div className="flex gap-1" aria-label="Project filters">
@@ -174,11 +175,12 @@ function WorkspaceForm({ projects, initial, onCancel, onSave }: {
           </div>
           {selectionMessage ? <p role="status" className="text-xs text-muted-foreground">{selectionMessage}</p> : null}
           <div className="divide-y divide-border rounded-md border border-border">
-            {visibleProjects.length === 0 ? <p className="px-2 py-3 text-center text-sm text-muted-foreground">{projects.length ? "No matching projects." : "No BB projects are available."}</p> : visibleProjects.map((project) => <label key={project.id} className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 hover:bg-muted/60">
+            {visibleProjects.length === 0 ? <p className="px-2 py-3 text-center text-sm text-muted-foreground">No matching projects.</p> : visibleProjects.map((project) => <label key={project.id} className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 hover:bg-muted/60">
               <Checkbox checked={selected.has(project.id)} disabled={!selected.has(project.id) && selected.size >= MAX_WORKSPACE_REPOSITORIES} onCheckedChange={(checked) => toggleRepository(project.id, checked === true)} aria-label={project.name} />
               <span className="min-w-0"><span className="block truncate text-sm font-medium">{project.name}</span><span className="block truncate text-xs text-muted-foreground" title={project.sources[0]?.path}>{project.sources[0]?.path ?? "No source configured"}</span></span>
             </label>)}
           </div>
+          </>}
         </fieldset>
         <details>
           <summary className="cursor-pointer rounded text-sm font-medium focus-visible:ring-1 focus-visible:ring-ring">Description and instructions <span className="font-normal text-muted-foreground">(optional)</span></summary>
@@ -192,7 +194,7 @@ function WorkspaceForm({ projects, initial, onCancel, onSave }: {
         {saveError ? <p role="alert" className="break-words text-sm text-destructive">{saveError}</p> : null}
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onCancel} disabled={pending}>Cancel</Button>
-          <Button type="submit" disabled={pending || !name.trim() || selected.size === 0}>{pending ? "Saving…" : initial ? "Save workspace" : "Create workspace"}</Button>
+          <Button type="submit" disabled={pending || !name.trim()}>{pending ? "Saving…" : initial ? "Save workspace" : "Create workspace"}</Button>
         </div>
       </div>
     </form>
@@ -452,7 +454,7 @@ function WorkspacesPage({ subPath }: PluginNavPanelProps) {
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
   return <div className="h-full min-h-0 flex-1 overflow-y-auto"><div className="mx-auto w-full max-w-5xl space-y-4 px-4 pb-8 pt-4">
-    <div className="flex items-start justify-between gap-3"><div><h1 className="text-xl font-semibold">Workspaces</h1><p className="text-sm text-muted-foreground">Group related repositories and run one isolated task across the ones you choose.</p></div><Button onClick={() => setEditing("new")}><Icon name="Plus" className="size-4" />New workspace</Button></div>
+    <div className="flex items-start justify-between gap-3"><div><h1 className="text-xl font-semibold">Workspaces</h1><p className="text-sm text-muted-foreground">Organize your work in dedicated directories and add projects when you need them.</p></div><Button onClick={() => setEditing("new")}><Icon name="Plus" className="size-4" />New workspace</Button></div>
     {error && !editing ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
     {dashboard && route && !selected ? <p role="status" className="rounded-md bg-muted px-3 py-2 text-sm">Workspace not found. <button type="button" className="underline" onClick={() => navigate.toPluginPanel("workspaces", { subPath: WORKSPACES_MANAGE_SUB_PATH })}>All workspaces</button></p> : null}
     <Dialog open={editing !== null} onOpenChange={(open) => { if (!open) closeEditor(); }}>
@@ -460,7 +462,7 @@ function WorkspacesPage({ subPath }: PluginNavPanelProps) {
         {editing ? <>
           <DialogHeader className="px-4 pt-4 pr-11">
             <DialogTitle>{editing === "new" ? "Create workspace" : "Workspace settings"}</DialogTitle>
-            <DialogDescription>{editing === "new" ? "Name this workspace and choose at least one BB project." : `Edit ${editing.name} and its project membership.`}</DialogDescription>
+            <DialogDescription>{editing === "new" ? "Name this workspace. Its directory is created automatically, and projects can be added later." : `Edit ${editing.name} and its project membership.`}</DialogDescription>
           </DialogHeader>
           {dashboard ? <WorkspaceForm key={editing === "new" ? "new" : editing.id} projects={dashboard.projects} initial={editing === "new" ? undefined : editing}
             onCancel={() => closeEditor()} onSave={async (draft) => {
@@ -478,10 +480,18 @@ function WorkspacesPage({ subPath }: PluginNavPanelProps) {
         </> : null}
       </DialogContent>
     </Dialog>
-    {dashboard === null ? <Empty>Loading workspaces…</Empty> : workspaces.length === 0 && !editing ? <Empty>No workspaces yet. Create one to group repositories.</Empty> : <div className="grid gap-4 md:grid-cols-[minmax(240px,0.75fr)_minmax(0,1.6fr)]">
+    {dashboard === null ? <Empty>Loading workspaces…</Empty> : workspaces.length === 0 && !editing ? <Empty>No workspaces yet. Create one to get a dedicated directory.</Empty> : <div className="grid gap-4 md:grid-cols-[minmax(240px,0.75fr)_minmax(0,1.6fr)]">
       <aside className="self-start md:sticky md:top-4"><div className="space-y-2 rounded-lg border border-border bg-card p-2"><Input type="search" aria-label="Search workspaces" placeholder="Search workspaces…" value={workspaceQuery} onChange={(event) => setWorkspaceQuery(event.target.value)} /><div className="grid grid-cols-3 gap-1" aria-label="Workspace filters"><Button type="button" size="sm" variant={workspaceFilter === "active" ? "secondary" : "ghost"} onClick={() => setWorkspaceFilter("active")}>Active {activeCount}</Button><Button type="button" size="sm" variant={workspaceFilter === "pinned" ? "secondary" : "ghost"} onClick={() => setWorkspaceFilter("pinned")}>Pinned {pinnedCount}</Button><Button type="button" size="sm" variant={workspaceFilter === "archived" ? "secondary" : "ghost"} onClick={() => setWorkspaceFilter("archived")}>Archived {archivedCount}</Button></div><div className="max-h-[calc(100vh-14rem)] space-y-2 overflow-y-auto pr-1">{visibleWorkspaces.map((workspace) => <button data-testid="workspace-navigation-item" key={workspace.id} onClick={() => chooseWorkspace(workspace.id)} className={`w-full rounded-lg border p-3 text-left ${selected?.id === workspace.id ? "border-foreground bg-muted" : "border-border bg-card hover:bg-muted/60"}`}><span className="flex items-center justify-between gap-2"><span className="flex min-w-0 items-center gap-1.5"><WorkspaceGlyph name={workspace.icon} className="size-4 shrink-0 text-muted-foreground" /><span className="truncate font-medium">{workspace.name}</span></span>{workspace.pinned ? <Icon name="Pin" className="size-3.5 shrink-0 text-muted-foreground" /> : null}</span><span className="mt-1 block text-xs text-muted-foreground">{workspace.repositories.length} repositories</span></button>)}{visibleWorkspaces.length === 0 ? <div className="px-2 py-6 text-center text-sm text-muted-foreground">{workspaceQuery.trim() ? "No matching workspaces." : `No ${workspaceFilter} workspaces.`}</div> : null}{filteredWorkspaces.length > visibleWorkspaces.length ? <Button type="button" variant="ghost" className="w-full" onClick={() => setVisibleWorkspaceCount((count) => count + 50)}>Show 50 more workspaces</Button> : null}</div></div></aside>
-      {selected ? <main className="space-y-4"><div className="rounded-lg border border-border bg-card p-4"><div className="flex items-start justify-between gap-2"><div><h2 className="flex items-center gap-2 text-lg font-semibold"><WorkspaceGlyph name={selected.icon} className="size-5 shrink-0" />{selected.name}</h2><p className="text-sm text-muted-foreground">{selected.description || "No description"}</p></div><div className="flex gap-1">{selected.archivedAt === null ? <><Button variant="ghost" size="sm" onClick={() => setEditing(selected)}><Icon name="Settings" className="size-3.5" />Settings</Button><Button variant="ghost" size="sm" onClick={() => mutateWorkspace(() => rpc.call("workspace_set_pinned", { id: selected.id, expectedRevision: selected.revision, pinned: !selected.pinned }))}>{selected.pinned ? "Unpin" : "Pin"}</Button><Button variant="ghost" size="sm" onClick={async () => { await mutateWorkspace(() => rpc.call("workspace_set_archived", { id: selected.id, expectedRevision: selected.revision, archived: true })); setSelectedId(null); }}>Archive</Button></> : <><Button variant="outline" size="sm" onClick={() => mutateWorkspace(() => rpc.call("workspace_set_archived", { id: selected.id, expectedRevision: selected.revision, archived: false }))}>Restore</Button><Button variant="ghost" size="sm" onClick={() => { if (globalThis.confirm(`Delete workspace “${selected.name}”? Its session history will remain.`)) void mutateWorkspace(() => rpc.call("workspace_remove", { id: selected.id, expectedRevision: selected.revision })); }}>Delete</Button></>}</div></div><div className="mt-3 flex flex-wrap gap-2">{selected.repositories.map((repository) => <span key={repository.projectId} className="rounded-full bg-muted px-2.5 py-1 text-xs">{repository.alias}</span>)}</div></div>
-        {selected.archivedAt === null ? <SessionLauncher key={selected.id} workspace={selected} projects={dashboard.projects} rpc={rpc} onError={(message) => setError(message || null)} /> : null}
+      {selected ? <main className="space-y-4"><div className="rounded-lg border border-border bg-card p-4"><div className="flex items-start justify-between gap-2"><div><h2 className="flex items-center gap-2 text-lg font-semibold"><WorkspaceGlyph name={selected.icon} className="size-5 shrink-0" />{selected.name}</h2><p className="text-sm text-muted-foreground">{selected.description || "No description"}</p></div><div className="flex gap-1">{selected.archivedAt === null ? <><Button variant="ghost" size="sm" onClick={() => setEditing(selected)}><Icon name="Settings" className="size-3.5" />Settings</Button><Button variant="ghost" size="sm" onClick={() => mutateWorkspace(() => rpc.call("workspace_set_pinned", { id: selected.id, expectedRevision: selected.revision, pinned: !selected.pinned }))}>{selected.pinned ? "Unpin" : "Pin"}</Button><Button variant="ghost" size="sm" onClick={async () => { await mutateWorkspace(() => rpc.call("workspace_set_archived", { id: selected.id, expectedRevision: selected.revision, archived: true })); setSelectedId(null); }}>Archive</Button></> : <><Button variant="outline" size="sm" onClick={() => mutateWorkspace(() => rpc.call("workspace_set_archived", { id: selected.id, expectedRevision: selected.revision, archived: false }))}>Restore</Button><Button variant="ghost" size="sm" onClick={() => { if (globalThis.confirm(`Delete workspace “${selected.name}”? Its session history will remain.`)) void mutateWorkspace(() => rpc.call("workspace_remove", { id: selected.id, expectedRevision: selected.revision })); }}>Delete</Button></>}</div></div>
+        <dl className="mt-3 text-xs text-muted-foreground">
+          <dt className="font-medium">Directory on the BB server</dt>
+          <dd className="mt-1">{selected.directoryPath ? <code className="break-all text-foreground">{selected.directoryPath}</code> : "Not assigned yet"}</dd>
+        </dl>
+        {selected.repositories.length > 0 ? <div className="mt-3 flex flex-wrap gap-2">{selected.repositories.map((repository) => <span key={repository.projectId} className="rounded-full bg-muted px-2.5 py-1 text-xs">{repository.alias}</span>)}</div> : null}
+        </div>
+        {selected.archivedAt === null && (selected.repositories.length === 0
+          ? <Empty>Add a repository in workspace settings to start a session.</Empty>
+          : <SessionLauncher key={selected.id} workspace={selected} projects={dashboard.projects} rpc={rpc} onError={(message) => setError(message || null)} />)}
         <section><h3 className="mb-2 text-sm font-semibold">Sessions</h3>{dashboard.sessions.filter((session) => session.workspaceId === selected.id).length === 0 ? <Empty>No workspace sessions yet.</Empty> : <div className="space-y-2">{dashboard.sessions.filter((session) => session.workspaceId === selected.id).map((session) => <SessionRow key={session.id} session={session} icon={dashboard.workspaces.find((workspace) => workspace.id === session.workspaceId)?.icon ?? ""} rpc={rpc} onChanged={load} onError={(message) => setError(message)} />)}</div>}</section>
       </main> : null}
     </div>}

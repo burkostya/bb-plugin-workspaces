@@ -17,7 +17,7 @@ import {
   type Workspace,
   type WorkspaceDraft,
 } from "./contracts";
-import type { WorkspaceLocation } from "./workspace-storage";
+import { workspaceDisplayPath, type WorkspaceLocation } from "./workspace-storage";
 import type { WorkspaceSidebarData } from "./sidebar-contract";
 
 type WorkspaceRow = {
@@ -31,6 +31,7 @@ type WorkspaceRow = {
   archived_at: number | null;
   created_at: number;
   updated_at: number;
+  storage_directory: string | null;
 };
 
 type RepoRow = { project_id: string; alias: string; ordinal: number };
@@ -247,14 +248,15 @@ export class WorkspaceStore {
     return this.get(id);
   }
 
-  update(id: string, expectedRevision: number, input: WorkspaceDraft): Workspace {
+  update(id: string, expectedRevision: number, input: WorkspaceDraft, legacyDirectory: string | null = null): Workspace {
     const draft = workspaceDraftSchema.parse(input);
     const now = Date.now();
     this.db.transaction(() => {
       const result = this.db.prepare(`UPDATE workspaces
-        SET name = ?, icon = ?, description = ?, instructions = ?, revision = revision + 1, updated_at = ?
+        SET name = ?, icon = ?, description = ?, instructions = ?, revision = revision + 1, updated_at = ?,
+          storage_directory = COALESCE(storage_directory, ?)
         WHERE id = ? AND revision = ?`)
-        .run(draft.name, draft.icon, draft.description, draft.instructions, now, id, expectedRevision);
+        .run(draft.name, draft.icon, draft.description, draft.instructions, now, legacyDirectory, id, expectedRevision);
       if (result.changes !== 1) throw new Error("Workspace revision is stale or the workspace no longer exists");
       this.replaceRepositories(id, draft.repositories);
       this.persistWorkspaceDefinition(id);
@@ -561,6 +563,7 @@ export class WorkspaceStore {
       id: row.id,
       name: row.name,
       icon: row.icon ?? "",
+      directoryPath: row.storage_directory ? workspaceDisplayPath({ directory: row.storage_directory, workspaceId: row.id }) : null,
       description: row.description,
       instructions: row.instructions,
       revision: row.revision,

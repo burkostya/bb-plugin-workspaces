@@ -87,6 +87,19 @@ describe("Workspace sidebar", () => {
     view.lifecycle.unmount();
   });
 
+  it("opens an empty workspace from the sidebar even without BB projects or threads", async () => {
+    const view = await renderSidebar(() => ({
+      workspaces: [{ id: "ws_planning", name: "Planning", icon: "", projectIds: [] }], sessions: [], hubProjectId: null,
+    }), { sidebarThreads: { status: "ready", projects: [], threads: [] } });
+    const planning = within(await view.findByRole("region", { name: "Planning" }));
+    expect(planning.getByText("No projects")).toBeTruthy();
+    const link = planning.getByRole("link", { name: "Planning" });
+    expect(link.getAttribute("href")).toBe("/plugins/workspaces/workspaces/workspace/ws_planning");
+    fireEvent.click(link);
+    expect(view.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "workspaces", options: { subPath: "workspace/ws_planning" } });
+    view.lifecycle.unmount();
+  });
+
   it("keeps the standard left padding on every workspace row label, overview link or not", async () => {
     const view = await renderSidebar();
     const product = await view.findByRole("region", { name: "Product" });

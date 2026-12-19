@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { baseRefSchema, DEFAULT_BASE_REF, EXPANSION_ERROR_MAX_CHARS, MAX_BASE_REFS, expansionApprovalResponseSchema, workspaceDraftSchema } from "./src/contracts";
+import { buildWorkspacesCli } from "./src/cli-commands";
+import { baseRefSchema, DEFAULT_BASE_REF, EXPANSION_ERROR_MAX_CHARS, MAX_BASE_REFS, expansionApprovalResponseSchema, workspaceDraftSchema, type SessionSnapshot } from "./src/contracts";
 import { hostContract } from "./src/host-contract";
 import { SessionExpansionService, type ExpansionResult } from "./src/session-expansion";
 import { WORKSPACE_MIGRATIONS, WorkspaceStore } from "./src/store";
@@ -13,7 +14,7 @@ import { collapsedKeysSchema, sidebarStateContract } from "./src/sidebar-state";
 const repositorySchema = z.object({ projectId: z.string(), alias: z.string(), ordinal: z.number().int() });
 const workspaceSchema = z.object({
   id: z.string(), name: z.string(), icon: z.string(), description: z.string(), instructions: z.string(),
-  revision: z.number().int(), pinned: z.boolean(), archivedAt: z.number().nullable(),
+  directoryPath: z.string().nullable(), revision: z.number().int(), pinned: z.boolean(), archivedAt: z.number().nullable(),
   createdAt: z.number(), updatedAt: z.number(), repositories: z.array(repositorySchema),
 });
 const sessionRepositorySchema = z.object({
@@ -154,6 +155,7 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   async function assertWorkspaceMembership(draft: { repositories: Array<{ projectId: string }> }) {
+    if (draft.repositories.length === 0) return;
     const workspaceProjectId = store.getWorkspaceProjectId();
     if (workspaceProjectId && draft.repositories.some((repository) => repository.projectId === workspaceProjectId)) {
       throw new Error("The synthetic Workspaces project cannot be added to a workspace");
@@ -297,6 +299,113 @@ export default async function plugin(bb: BbPluginApi) {
     return parsed.success ? [...new Set(parsed.data)] : [];
   }
 
+  async function startSession(input: {
+    workspaceId: string; expectedRevision: number; hostId: string; projectIds: string[];
+    prompt: string; name?: string; requestKey: string; bases?: Record<string, string>;
+  }): Promise<SessionSnapshot> {
+    const { workspaceId, expectedRevision, hostId, projectIds, prompt, name, requestKey, bases } = input;
+    const existing = store.getSessionByRequestKey(requestKey);
+    if (existing) return existing;
+    const workspace = store.get(workspaceId);
+    if (workspace.revision !== expectedRevision) throw new Error("Workspace revision is stale");
+    const selectedSet = new Set(projectIds);
+    if (selectedSet.size !== projectIds.length) throw new Error("Select each repository only once");
+    const selected = workspace.repositories.filter((repository) => selectedSet.has(repository.projectId));
+    if (selected.length !== selectedSet.size) throw new Error("One or more selected projects are not in this workspace");
+    const ownerProjectId = store.getWorkspaceProjectId();
+    if (ownerProjectId && selected.some((repository) => repository.projectId === ownerProjectId)) {
+      throw new Error("The synthetic Workspaces project cannot be selected as a repository");
+    }
+    const available = new Map((await allProjects()).map((project) => [project.id, project]));
+    const resolved = selected.map((repository) => {
+      const project = available.get(repository.projectId);
+      if (!project) throw new Error(`BB project ${repository.projectId} was not found`);
+      const source = project.sources.find((candidate) => candidate.hostId === hostId && candidate.isDefault)
+        ?? project.sources.find((candidate) => candidate.hostId === hostId);
+      if (!source) throw new Error(`${project.name} has no source on the selected host`);
+      return { ...repository, sourceId: source.id, sourcePath: source.path, baseRef: bases?.[repository.projectId] ?? DEFAULT_BASE_REF };
+    });
+    const workspaceOwnerProjectId = await workspaceProject(hostId);
+    if (selected.some((repository) => repository.projectId === workspaceOwnerProjectId)) {
+      throw new Error("The synthetic Workspaces project cannot be selected as a repository");
+    }
+    if (!store.workspaceDirectory(workspaceId)) store.bindWorkspaceDirectory(workspaceId, await configuredDirectory());
+    const sessionName = name ?? deriveSessionName(prompt);
+    let session = store.createSessionSnapshot(workspaceId, expectedRevision, selected, requestKey, sessionName);
+    session = store.updateSession(session.id, { state: "preparing", hostId, ownerProjectId: workspaceOwnerProjectId, error: null });
+    changed();
+    try {
+      const prepared = await host.call("prepare_session", {
+        sessionId: session.id, workspaceName: workspace.name, instructions: workspace.instructions,
+        ...locationForSession(session.id),
+        repositories: resolved.map(({ projectId, alias, sourcePath, baseRef }) => ({ projectId, alias, sourcePath, baseRef })),
+      }, { hostId });
+      session = store.setSessionRepositories(session.id, prepared.repositories.map((repository) => ({
+        projectId: repository.projectId, alias: repository.alias,
+        sourceId: resolved.find((candidate) => candidate.projectId === repository.projectId)?.sourceId,
+        sourcePath: repository.sourcePath, baseRef: repository.baseRef, baseCommit: repository.baseCommit,
+        branch: repository.branch, worktreePath: repository.worktreePath,
+      })));
+      session = store.updateSession(session.id, { rootPath: prepared.rootPath });
+      const thread = await bb.sdk.threads.spawn({
+        projectId: workspaceOwnerProjectId,
+        environment: { type: "host", hostId, workspace: { type: "unmanaged", path: prepared.rootPath } },
+        prompt, title: `${workspace.name} · ${sessionName}`, visibility: "visible",
+      });
+      session = store.updateSession(session.id, { state: "active", threadId: thread.id }); changed(); return session;
+    } catch (error) {
+      store.updateSession(session.id, { state: "failed", error: error instanceof Error ? error.message : String(error) });
+      changed(); throw error;
+    }
+  }
+
+  async function renameSession(id: string, name: string) {
+    const session = store.renameSession(id, name);
+    let threadTitleUpdated = false;
+    if (session.threadId) {
+      try {
+        await bb.sdk.threads.update({ threadId: session.threadId, title: `${session.workspaceName} · ${session.name}` });
+        threadTitleUpdated = true;
+      } catch (cause) {
+        bb.log.warn(`Workspaces renamed a session locally but could not update its thread title: ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+    }
+    changed();
+    return { session, threadTitleUpdated };
+  }
+
+  async function archiveSession(id: string): Promise<SessionSnapshot> {
+    const current = store.getSession(id);
+    if (current.state === "cleaned") throw new Error("A cleaned session cannot be archived again");
+    const session = store.updateSession(id, { state: "archived" }); changed(); return session;
+  }
+
+  async function cleanupSession(id: string): Promise<SessionSnapshot> {
+    const session = store.getSession(id);
+    if (session.state !== "archived") throw new Error("Archive the session before cleaning up its worktrees");
+    if (!session.hostId) throw new Error("Session host is unavailable");
+    const repositories = session.repositories.map((repository) => {
+      if (!repository.sourcePath || !repository.baseRef || !repository.baseCommit || !repository.branch || !repository.worktreePath) {
+        throw new Error(`Repository ${repository.alias} was not fully prepared`);
+      }
+      return {
+        projectId: repository.projectId, alias: repository.alias, sourcePath: repository.sourcePath,
+        baseRef: repository.baseRef, baseCommit: repository.baseCommit, branch: repository.branch,
+        worktreePath: repository.worktreePath,
+      };
+    });
+    await host.call("cleanup_session", { sessionId: session.id, repositories, ...locationForSession(session.id) }, { hostId: session.hostId });
+    const cleaned = store.updateSession(id, { state: "cleaned", rootPath: null, error: null });
+    changed(); return cleaned;
+  }
+
+  async function repositoryStatus(sessionId: string, projectId: string) {
+    const session = store.getSession(sessionId);
+    const repository = session.repositories.find((candidate) => candidate.projectId === projectId);
+    if (!repository?.worktreePath || !repository.baseCommit || !session.hostId) throw new Error("Repository checkout is not ready");
+    return host.call("repository_status", { worktreePath: repository.worktreePath, baseCommit: repository.baseCommit }, { hostId: session.hostId });
+  }
+
   bb.rpc.register(rpcContract, {
     sidebar: () => store.sidebar(),
     sidebar_collapsed_get: async () => ({ keys: await readCollapsedKeys() }),
@@ -313,108 +422,21 @@ export default async function plugin(bb: BbPluginApi) {
       await assertWorkspaceMembership(draft);
       const workspace = store.create(draft, await configuredDirectory()); changed(); return workspace;
     },
-    workspace_update: async ({ id, expectedRevision, draft }) => { await assertWorkspaceMembership(draft); const workspace = store.update(id, expectedRevision, draft); changed(); return workspace; },
+    workspace_update: async ({ id, expectedRevision, draft }) => {
+      await assertWorkspaceMembership(draft);
+      const legacyDirectory = store.workspaceDirectory(id) === null ? await configuredDirectory() : null;
+      const workspace = store.update(id, expectedRevision, draft, legacyDirectory);
+      changed();
+      return workspace;
+    },
     workspace_set_pinned: async ({ id, expectedRevision, pinned }) => { const workspace = store.setPinned(id, expectedRevision, pinned); changed(); return workspace; },
     workspace_set_archived: async ({ id, expectedRevision, archived }) => { const workspace = store.setArchived(id, expectedRevision, archived); changed(); return workspace; },
     workspace_remove: async ({ id, expectedRevision }) => { store.remove(id, expectedRevision); changed(); return { removed: true as const }; },
-    session_start: async ({ workspaceId, expectedRevision, hostId, projectIds, prompt, name, requestKey, bases }) => {
-      const existing = store.getSessionByRequestKey(requestKey);
-      if (existing) return existing;
-      const workspace = store.get(workspaceId);
-      if (workspace.revision !== expectedRevision) throw new Error("Workspace revision is stale");
-      const selectedSet = new Set(projectIds);
-      if (selectedSet.size !== projectIds.length) throw new Error("Select each repository only once");
-      const selected = workspace.repositories.filter((repository) => selectedSet.has(repository.projectId));
-      if (selected.length !== selectedSet.size) throw new Error("One or more selected projects are not in this workspace");
-      const ownerProjectId = store.getWorkspaceProjectId();
-      if (ownerProjectId && selected.some((repository) => repository.projectId === ownerProjectId)) {
-        throw new Error("The synthetic Workspaces project cannot be selected as a repository");
-      }
-      const available = new Map((await allProjects()).map((project) => [project.id, project]));
-      const resolved = selected.map((repository) => {
-        const project = available.get(repository.projectId);
-        if (!project) throw new Error(`BB project ${repository.projectId} was not found`);
-        const source = project.sources.find((candidate) => candidate.hostId === hostId && candidate.isDefault)
-          ?? project.sources.find((candidate) => candidate.hostId === hostId);
-        if (!source) throw new Error(`${project.name} has no source on the selected host`);
-        return { ...repository, sourceId: source.id, sourcePath: source.path, baseRef: bases?.[repository.projectId] ?? DEFAULT_BASE_REF };
-      });
-      const workspaceOwnerProjectId = await workspaceProject(hostId);
-      if (selected.some((repository) => repository.projectId === workspaceOwnerProjectId)) {
-        throw new Error("The synthetic Workspaces project cannot be selected as a repository");
-      }
-      if (!store.workspaceDirectory(workspaceId)) store.bindWorkspaceDirectory(workspaceId, await configuredDirectory());
-      const sessionName = name ?? deriveSessionName(prompt);
-      let session = store.createSessionSnapshot(workspaceId, expectedRevision, selected, requestKey, sessionName);
-      session = store.updateSession(session.id, { state: "preparing", hostId, ownerProjectId: workspaceOwnerProjectId, error: null });
-      changed();
-      try {
-        const prepared = await host.call("prepare_session", {
-          sessionId: session.id, workspaceName: workspace.name, instructions: workspace.instructions,
-          ...locationForSession(session.id),
-          repositories: resolved.map(({ projectId, alias, sourcePath, baseRef }) => ({ projectId, alias, sourcePath, baseRef })),
-        }, { hostId });
-        session = store.setSessionRepositories(session.id, prepared.repositories.map((repository) => ({
-          projectId: repository.projectId, alias: repository.alias,
-          sourceId: resolved.find((candidate) => candidate.projectId === repository.projectId)?.sourceId,
-          sourcePath: repository.sourcePath, baseRef: repository.baseRef, baseCommit: repository.baseCommit,
-          branch: repository.branch, worktreePath: repository.worktreePath,
-        })));
-        session = store.updateSession(session.id, { rootPath: prepared.rootPath });
-        const thread = await bb.sdk.threads.spawn({
-          projectId: workspaceOwnerProjectId,
-          environment: { type: "host", hostId, workspace: { type: "unmanaged", path: prepared.rootPath } },
-          prompt, title: `${workspace.name} · ${sessionName}`, visibility: "visible",
-        });
-        session = store.updateSession(session.id, { state: "active", threadId: thread.id }); changed(); return session;
-      } catch (error) {
-        store.updateSession(session.id, { state: "failed", error: error instanceof Error ? error.message : String(error) });
-        changed(); throw error;
-      }
-    },
-    session_rename: async ({ id, name }) => {
-      const session = store.renameSession(id, name);
-      let threadTitleUpdated = false;
-      if (session.threadId) {
-        try {
-          await bb.sdk.threads.update({ threadId: session.threadId, title: `${session.workspaceName} · ${session.name}` });
-          threadTitleUpdated = true;
-        } catch (cause) {
-          bb.log.warn(`Workspaces renamed a session locally but could not update its thread title: ${cause instanceof Error ? cause.message : String(cause)}`);
-        }
-      }
-      changed();
-      return { session, threadTitleUpdated };
-    },
-    session_archive: async ({ id }) => {
-      const current = store.getSession(id);
-      if (current.state === "cleaned") throw new Error("A cleaned session cannot be archived again");
-      const session = store.updateSession(id, { state: "archived" }); changed(); return session;
-    },
-    session_cleanup: async ({ id }) => {
-      const session = store.getSession(id);
-      if (session.state !== "archived") throw new Error("Archive the session before cleaning up its worktrees");
-      if (!session.hostId) throw new Error("Session host is unavailable");
-      const repositories = session.repositories.map((repository) => {
-        if (!repository.sourcePath || !repository.baseRef || !repository.baseCommit || !repository.branch || !repository.worktreePath) {
-          throw new Error(`Repository ${repository.alias} was not fully prepared`);
-        }
-        return {
-          projectId: repository.projectId, alias: repository.alias, sourcePath: repository.sourcePath,
-          baseRef: repository.baseRef, baseCommit: repository.baseCommit, branch: repository.branch,
-          worktreePath: repository.worktreePath,
-        };
-      });
-      await host.call("cleanup_session", { sessionId: session.id, repositories, ...locationForSession(session.id) }, { hostId: session.hostId });
-      const cleaned = store.updateSession(id, { state: "cleaned", rootPath: null, error: null });
-      changed(); return cleaned;
-    },
-    session_repository_status: async ({ sessionId, projectId }) => {
-      const session = store.getSession(sessionId);
-      const repository = session.repositories.find((candidate) => candidate.projectId === projectId);
-      if (!repository?.worktreePath || !repository.baseCommit || !session.hostId) throw new Error("Repository checkout is not ready");
-      return host.call("repository_status", { worktreePath: repository.worktreePath, baseCommit: repository.baseCommit }, { hostId: session.hostId });
-    },
+    session_start: (input) => startSession(input),
+    session_rename: async ({ id, name }) => renameSession(id, name),
+    session_archive: async ({ id }) => archiveSession(id),
+    session_cleanup: async ({ id }) => cleanupSession(id),
+    session_repository_status: async ({ sessionId, projectId }) => repositoryStatus(sessionId, projectId),
     session_expansion_options: async ({ threadId }) => {
       const session = store.getSessionByThreadId(threadId);
       if (!session) throw new Error("This thread is not a workspace session");
@@ -440,25 +462,37 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
-  const usage = ["Usage:", "  bb workspaces list [--json]", "  bb workspaces show <workspace-id> [--json]", "  bb workspaces sessions [--json]"].join("\n");
-  bb.cli.register({
-    name: "workspaces", summary: "List multi-repository workspaces and sessions",
-    commands: [
-      { name: "list", summary: "List workspaces", usage: "bb workspaces list [--json]" },
-      { name: "show", summary: "Show one workspace", usage: "bb workspaces show <workspace-id> [--json]" },
-      { name: "sessions", summary: "List workspace sessions", usage: "bb workspaces sessions [--json]" },
-    ],
-    async run(argv) {
-      const json = argv.includes("--json"); const args = argv.filter((arg) => arg !== "--json");
-      const output = (value: unknown, human: string) => ({ exitCode: 0, stdout: json ? JSON.stringify(value, null, 2) : human });
-      if (args[0] === "list") { const rows = store.list(true); return output(rows, rows.length ? rows.map((workspace) => `${workspace.id}  ${workspace.name}  (${workspace.repositories.length} repos)`).join("\n") : "No workspaces."); }
-      if (args[0] === "show" && args.length === 2) { const workspace = store.get(args[1]!); return output(workspace, `${workspace.name}\n${workspace.repositories.map((repository) => `  ${repository.alias}: ${repository.projectId}`).join("\n")}`); }
-      if (args[0] === "sessions") {
-        const rows = sessionsWithReconciliationErrors(await reconcileActiveSessionsForListing());
-        return output(rows, rows.length ? rows.map((session) => `${session.id}  ${session.state}  ${session.workspaceName} · ${session.name ?? "Unnamed session"}${session.error ? `  ERROR: ${session.error}` : ""}`).join("\n") : "No sessions.");
+  bb.cli.register(buildWorkspacesCli({
+    listWorkspaces: () => store.list(true),
+    getWorkspace: (id) => store.get(id),
+    listSessions: async () => sessionsWithReconciliationErrors(await reconcileActiveSessionsForListing()),
+    listSessionSnapshots: () => store.listSessions(),
+    listProjects: async () => (await projects()).map((project) => ({ id: project.id, name: project.name, sources: project.sources.map((source) => ({ hostId: source.hostId, isDefault: source.isDefault })) })),
+    startSession: async (input) => {
+      try {
+        return await startSession(input);
+      } catch (error) {
+        // startSession marks the session failed before rethrowing; surface that row
+        // so the CLI can report the failure instead of losing the session id.
+        const failed = store.getSessionByRequestKey(input.requestKey);
+        if (failed) return failed;
+        throw error;
       }
-      return { exitCode: args[0] === undefined || args[0] === "help" || args[0] === "--help" ? 0 : 1, stdout: usage };
     },
-  });
+    renameSession: (id, name) => renameSession(id, name),
+    archiveSession: (id) => archiveSession(id),
+    cleanupSession: (id) => cleanupSession(id),
+    repositoryStatus: (sessionId, projectId) => repositoryStatus(sessionId, projectId),
+    createWorkspace: async (draft) => { const workspace = store.create(draft, await configuredDirectory()); changed(); return workspace; },
+    updateWorkspace: async (id, expectedRevision, draft) => {
+      const legacyDirectory = store.workspaceDirectory(id) === null ? await configuredDirectory() : null;
+      const workspace = store.update(id, expectedRevision, draft, legacyDirectory);
+      changed();
+      return workspace;
+    },
+    setPinned: async (id, expectedRevision, pinned) => { const workspace = store.setPinned(id, expectedRevision, pinned); changed(); return workspace; },
+    setArchived: async (id, expectedRevision, archived) => { const workspace = store.setArchived(id, expectedRevision, archived); changed(); return workspace; },
+    removeWorkspace: async (id, expectedRevision) => { store.remove(id, expectedRevision); changed(); },
+  }));
   bb.log.info("loaded");
 }

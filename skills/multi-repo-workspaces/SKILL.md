@@ -23,3 +23,21 @@ Do not search for or modify sibling repositories that are absent from `session.j
 - Do not move files between repositories as a substitute for making the corresponding repository changes.
 - Do not edit `session.json` manually, or remove session worktrees yourself.
 - If a repository already belongs to this saved workspace but is absent from `session.json`, you may call `workspace_add_repository` for a concrete missing dependency. Include the reason it is required and proceed only after the tool reports that its worktree is ready; then re-read `session.json`.
+
+## Manage sessions and workspaces from the CLI
+
+The `bb workspaces` CLI covers the same lifecycle as the UI; use it when the UI is unavailable or when scripting:
+
+```bash
+bb workspaces list --json
+bb workspaces show <workspace-id> --json
+bb workspaces sessions --workspace <workspace-id> --json
+bb workspaces session show <session-id> --json
+bb workspaces session start <workspace-id> --prompt <text> [--project <alias|id|name>]... [--host <host-id>]
+bb workspaces session rename <session-id> <new-name>
+bb workspaces session archive <session-id>
+bb workspaces session cleanup <session-id>   # requires the session to be archived first
+bb workspaces repo status <session-id> <project-id> --json
+```
+
+All commands accept `--json`; failures exit non-zero with a typed error code (`workspace_not_found`, `session_not_found`, `revision_conflict`, …). Prefer `repo status` over raw Git commands when you only need to know whether a worktree is dirty or ahead of its base. Destructive commands (`bb workspaces remove`) require `--yes`.

@@ -38,10 +38,19 @@ function realpathForCreation(path: string): string {
   }
 }
 
+function resolveStorageDirectory(directory: string): string {
+  return directory.startsWith("~/") ? resolve(homedir(), `./${directory.slice(2)}`) : resolve(directory);
+}
+
+/** Display the bound path without touching the filesystem. Use workspaceDataRoot for file operations. */
+export function workspaceDisplayPath({ directory, workspaceId }: WorkspaceLocation): string {
+  return join(resolveStorageDirectory(directory), workspaceId);
+}
+
 /** Resolve a root on this machine. Only a workspace with a matching ownership marker can be reused. */
 export function workspaceDataRoot(location: WorkspaceLocation, options: { create: boolean; bbDataDir: string }): string {
   const { directory, workspaceId } = workspaceLocationSchema.parse(location);
-  const root = directory.startsWith("~/") ? resolve(homedir(), `./${directory.slice(2)}`) : resolve(directory);
+  const root = resolveStorageDirectory(directory);
   const protectedRoot = realpathSync(options.bbDataDir);
   if (isWithin(options.bbDataDir, root) || isWithin(protectedRoot, root)) {
     throw new Error("Choose a Workspaces directory outside BB's data directory");
@@ -83,7 +92,8 @@ export function writeWorkspaceDefinition(workspace: Workspace, directory: string
   const temporary = join(root, `.workspace.${randomUUID()}.tmp`);
   let written = false;
   try {
-    writeFileSync(temporary, `${JSON.stringify({ version: 1, ...workspace }, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    const { directoryPath: _directoryPath, ...definition } = workspace;
+    writeFileSync(temporary, `${JSON.stringify({ version: 1, ...definition }, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     renameSync(temporary, join(root, "workspace.json"));
     written = true;
   } finally {

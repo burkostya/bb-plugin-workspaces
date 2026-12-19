@@ -27,7 +27,7 @@ export const workspaceDraftSchema = z.object({
   icon: workspaceIconSchema,
   description: z.string().trim().max(2_000),
   instructions: z.string().max(16_000),
-  repositories: z.array(repositoryDraftSchema).min(1).max(MAX_WORKSPACE_REPOSITORIES),
+  repositories: z.array(repositoryDraftSchema).max(MAX_WORKSPACE_REPOSITORIES),
 }).superRefine((value, context) => {
   const aliases = new Set<string>();
   const projects = new Set<string>();
@@ -86,6 +86,8 @@ export type WorkspaceRepository = RepositoryDraft & { ordinal: number };
 export type Workspace = Omit<WorkspaceDraft, "icon"> & {
   id: string;
   icon: string;
+  /** Absolute path on the BB server; null for an unbound legacy workspace. */
+  directoryPath: string | null;
   revision: number;
   pinned: boolean;
   archivedAt: number | null;

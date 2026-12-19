@@ -23,6 +23,7 @@ const gatewayProject = {
 const workspace = {
   id: "ws_auth",
   name: "Authentication",
+  directoryPath: "/home/bb/bb-workspaces/ws_auth",
   icon: "",
   description: "",
   instructions: "",
@@ -286,6 +287,50 @@ describe("Workspaces page", () => {
     } });
     fireEvent.click(await slot.findByRole("button", { name: "Open thread" }));
     expect(slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "workspaces", options: { subPath: "thread/thr_auth" } }]);
+    slot.lifecycle.unmount();
+  });
+
+  it("creates a workspace without projects and shows its directory instead of a session launcher", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const emptyWorkspace = { ...workspace, repositories: [] };
+    const calls: unknown[] = [];
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "" }, { rpc: {
+      dashboard: () => ({ workspaces: calls.length > 0 ? [emptyWorkspace] : [], sessions: [], projects: [] }),
+      workspace_create: (input: unknown) => { calls.push(input); return emptyWorkspace; },
+    } });
+    fireEvent.click(await slot.findByRole("button", { name: "New workspace" }));
+    const dialog = within(await slot.findByRole("dialog", { name: "Create workspace" }));
+    expect(await dialog.findByText("No BB projects are available. You can add projects later.")).toBeTruthy();
+    fireEvent.change(dialog.getByLabelText("Workspace name"), { target: { value: "Authentication" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Create workspace" }));
+
+    expect(await slot.findByText(workspace.directoryPath)).toBeTruthy();
+    expect(slot.getByText("Add a repository in workspace settings to start a session.")).toBeTruthy();
+    expect(slot.queryByRole("button", { name: "Start thread" })).toBeNull();
+    expect(calls).toEqual([{ name: "Authentication", icon: "", description: "", instructions: "", repositories: [] }]);
+    slot.lifecycle.unmount();
+  });
+
+  it("can clear the last project from workspace settings while still showing sessions", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    let saved = { ...workspace, repositories: [workspace.repositories[0]!] };
+    const calls: unknown[] = [];
+    const slot = renderSlot(app.navPanels[0]!, { subPath: "" }, { rpc: {
+      dashboard: () => ({ workspaces: [saved], sessions: [activeSession], projects: [project] }),
+      repository_bases: () => ({ repositories: [] }),
+      workspace_update: (input: unknown) => { calls.push(input); saved = { ...saved, revision: 2, repositories: [] }; return saved; },
+    } });
+    fireEvent.click(await slot.findByRole("button", { name: "Settings" }));
+    const dialog = within(await slot.findByRole("dialog", { name: "Workspace settings" }));
+    fireEvent.click(dialog.getByRole("checkbox", { name: "identity-service" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save workspace" }));
+
+    expect(await slot.findByText("Add a repository in workspace settings to start a session.")).toBeTruthy();
+    expect(slot.getByText(workspace.directoryPath)).toBeTruthy();
+    expect(slot.getByRole("button", { name: "Open thread" })).toBeTruthy();
+    expect(calls).toEqual([{ id: workspace.id, expectedRevision: 1, draft: {
+      name: workspace.name, icon: "", description: "", instructions: "", repositories: [],
+    } }]);
     slot.lifecycle.unmount();
   });
 

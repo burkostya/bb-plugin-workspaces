@@ -126,12 +126,76 @@ describe("Workspaces plugin server", () => {
     expect(harness.inspection.experimental_hostRpcCalls).toHaveLength(before);
   });
 
+  it("creates a workspace directory without any BB projects and still requires a repository to launch", async () => {
+    const { bb, harness } = createFakePluginHost({ sdk: { projects: { list: async () => [] } } });
+    await plugin(bb);
+    const workspace = await harness.behavior.callRpc("workspace_create", {
+      name: "Planning", description: "", instructions: "", repositories: [],
+    }) as Workspace;
+    const path = join(directory, "workspaces", workspace.id);
+    expect(workspace).toMatchObject({ directoryPath: path, repositories: [] });
+    expect(JSON.parse(readFileSync(join(path, ".bb-workspace.json"), "utf8"))).toMatchObject({ workspaceId: workspace.id });
+    expect(JSON.parse(readFileSync(join(path, "workspace.json"), "utf8"))).toMatchObject({ name: "Planning", repositories: [] });
+    expect(await harness.behavior.callRpc("dashboard", null)).toEqual({ workspaces: [workspace], sessions: [], projects: [] });
+    expect(await harness.behavior.callRpc("sidebar", null)).toEqual({
+      workspaces: [{ id: workspace.id, name: "Planning", icon: "", projectIds: [] }], sessions: [], hubProjectId: null,
+    });
+    await expect(harness.behavior.callRpc("session_start", {
+      workspaceId: workspace.id, expectedRevision: workspace.revision, hostId: "host_local",
+      projectIds: [], requestKey: "empty-launch", prompt: "Plan the work",
+    })).rejects.toThrow();
+    expect(harness.inspection.experimental_hostRpcCalls).toEqual([]);
+    expect(harness.inspection.sdk.callsTo("projects.create")).toEqual([]);
+    expect(harness.inspection.sdk.callsTo("threads.spawn")).toEqual([]);
+  });
+
+  it("removes the last project without touching workspace files or session history", async () => {
+    const { workspace, session, harness } = await boundaryFixture();
+    const notes = join(workspace.directoryPath!, "notes.md");
+    writeFileSync(notes, "Keep me\n");
+    const draft = { name: workspace.name, description: "", instructions: workspace.instructions };
+    const one = await harness.behavior.callRpc("workspace_update", {
+      id: workspace.id, expectedRevision: workspace.revision, draft: { ...draft, repositories: [workspace.repositories[0]] },
+    }) as Workspace;
+    const empty = await harness.behavior.callRpc("workspace_update", {
+      id: workspace.id, expectedRevision: one.revision, draft: { ...draft, repositories: [] },
+    }) as Workspace;
+    expect(empty).toMatchObject({ directoryPath: workspace.directoryPath, repositories: [] });
+    expect(JSON.parse(readFileSync(join(workspace.directoryPath!, "workspace.json"), "utf8"))).toMatchObject({ repositories: [] });
+    expect(readFileSync(notes, "utf8")).toBe("Keep me\n");
+    expect(await harness.behavior.callRpc("dashboard", null)).toMatchObject({
+      workspaces: [empty], sessions: [{
+        id: session.id, workspaceId: workspace.id, threadId: session.threadId, state: "active",
+        initialRepositories: session.initialRepositories, repositories: [{ projectId: "proj_auth", alias: "identity" }],
+      }],
+    });
+    expect(await harness.behavior.callRpc("sidebar", null)).toMatchObject({
+      workspaces: [{ id: workspace.id, projectIds: [] }], sessions: [{ workspaceId: workspace.id, threadId: session.threadId }],
+    });
+  });
+
+  it("binds a legacy workspace to a directory when saving its settings", async () => {
+    const { bb, harness } = createFakePluginHost({ sdk: { projects: { list: async () => projects } } });
+    await plugin(bb);
+    const draft = { name: "Legacy workspace", description: "", instructions: "" };
+    const legacy = new WorkspaceStore(bb.storage.database()).create({ ...draft, repositories: [{ projectId: "proj_auth", alias: "identity" }] });
+    expect(legacy.directoryPath).toBeNull();
+    const updated = await harness.behavior.callRpc("workspace_update", {
+      id: legacy.id, expectedRevision: legacy.revision, draft: { ...draft, repositories: [] },
+    }) as Workspace;
+    const path = join(directory, "workspaces", legacy.id);
+    expect(updated).toMatchObject({ id: legacy.id, directoryPath: path, repositories: [] });
+    expect(JSON.parse(readFileSync(join(path, "workspace.json"), "utf8"))).toMatchObject({ id: legacy.id, repositories: [] });
+  });
+
   it("keeps existing workspaces and sessions at their original location after changing settings", async () => {
     const { workspace, session, harness } = await boundaryFixture();
     const root = join(directory, "workspaces");
     const location = { directory: root, workspaceId: workspace.id };
     const manifest = join(root, workspace.id, "workspace.json");
-    expect(JSON.parse(readFileSync(manifest, "utf8"))).toEqual({ version: 1, ...workspace });
+    expect(workspace.directoryPath).toBe(join(root, workspace.id));
+    const { directoryPath: _directoryPath, ...definition } = workspace;
+    expect(JSON.parse(readFileSync(manifest, "utf8"))).toEqual({ version: 1, ...definition });
     const userFile = join(root, workspace.id, "notes.md");
     writeFileSync(userFile, "Do not touch\n");
     await expect(harness.behavior.setSettings({ workspacesDirectory: "relative/directory" })).rejects.toThrow();
@@ -140,8 +204,10 @@ describe("Workspaces plugin server", () => {
     const draft = { name: "After the change", description: "Updated", instructions: "New instructions", repositories: workspace.repositories };
     const updated = await harness.behavior.callRpc("workspace_update", { id: workspace.id, expectedRevision: workspace.revision, draft }) as Workspace;
     const next = await harness.behavior.callRpc("workspace_create", draft) as Workspace;
-    expect(JSON.parse(readFileSync(manifest, "utf8"))).toEqual({ version: 1, ...updated });
-    expect(JSON.parse(readFileSync(join(nextRoot, next.id, "workspace.json"), "utf8"))).toEqual({ version: 1, ...next });
+    expect(updated.directoryPath).toBe(workspace.directoryPath);
+    expect(next.directoryPath).toBe(join(nextRoot, next.id));
+    expect(JSON.parse(readFileSync(manifest, "utf8"))).toMatchObject({ version: 1, id: updated.id, name: updated.name });
+    expect(JSON.parse(readFileSync(join(nextRoot, next.id, "workspace.json"), "utf8"))).toMatchObject({ version: 1, id: next.id, name: next.name });
 
     expect(await harness.behavior.callRpc("session_add_repository", { threadId: "thr_first", projectId: "proj_gateway", requestKey: "pin-storage" })).toMatchObject({ added: true });
     await harness.behavior.callRpc("dashboard", null);
@@ -162,7 +228,7 @@ describe("Workspaces plugin server", () => {
     const { bb, harness } = createFakePluginHost({ settings: { workspacesDirectory: root }, sdk: { projects: { list: async () => projects } } });
     await plugin(bb);
     await expect(harness.behavior.callRpc("workspace_create", {
-      name: "Failure", description: "", instructions: "", repositories: [{ projectId: "proj_auth", alias: "identity" }],
+      name: "Failure", description: "", instructions: "", repositories: [],
     })).rejects.toThrow();
     expect(await harness.behavior.callRpc("dashboard", null)).toMatchObject({ workspaces: [] });
     expect(readFileSync(root, "utf8")).toBe("existing material\n");
